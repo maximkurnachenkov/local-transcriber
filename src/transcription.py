@@ -24,6 +24,7 @@ FUZZY_SIMILARITY_THRESHOLD = 0.72
 HIGH_CONFIDENCE_THRESHOLD = 0.88
 TOKEN_MATCH_THRESHOLD = 0.78
 MAX_ALIGNMENT_WORDS = 30
+BOUNDARY_DUPLICATE_TOLERANCE_SECONDS = 0.20
 
 
 class TranscriptionCancelled(Exception):
@@ -178,6 +179,35 @@ def align_overlap(left: list[TimedWord], right: list[TimedWord]) -> tuple[list[t
     return result[::-1], (matched_score / matched_count if matched_count else 0.0)
 
 
+def boundary_duplicate_cleanup(
+    previous_tail: list[TimedWord], current_prefix: list[TimedWord], overlap_start: float, overlap_end: float
+) -> tuple[list[TimedWord], list[dict[str, object]]]:
+    """Убирает только точный дубль на одной границе и с совпадающим временем."""
+    maximum = min(5, len(previous_tail), len(current_prefix))
+    for count in range(maximum, 0, -1):
+        left, right = previous_tail[-count:], current_prefix[:count]
+        if not all(
+            normalized_token(old.text) == normalized_token(new.text)
+            and abs(((old.start + old.end) - (new.start + new.end)) / 2) <= BOUNDARY_DUPLICATE_TOLERANCE_SECONDS
+            and overlap_start - TIMESTAMP_TOLERANCE_SECONDS <= old.start <= overlap_end + TIMESTAMP_TOLERANCE_SECONDS
+            and overlap_start - TIMESTAMP_TOLERANCE_SECONDS <= new.start <= overlap_end + TIMESTAMP_TOLERANCE_SECONDS
+            for old, new in zip(left, right)
+        ):
+            continue
+        removals = [
+            {
+                "token": new.text,
+                "previous_timestamp": [round(old.start, 3), round(old.end, 3)],
+                "current_timestamp": [round(new.start, 3), round(new.end, 3)],
+                "similarity": 1.0,
+                "reason": "exact_adjacent_duplicate_same_overlap",
+            }
+            for old, new in zip(left, right)
+        ]
+        return current_prefix[count:], removals
+    return current_prefix, []
+
+
 def reconcile_overlap(
     previous_words: list[TimedWord],
     current_words: list[TimedWord],
@@ -200,6 +230,7 @@ def reconcile_overlap(
         "normalized_current": [normalized_token(word.text) for word in current_zone],
         "alignment": [],
         "duplicate_tokens": [],
+        "boundary_cleanup": [],
         "kept_only_previous": [],
         "kept_only_current": [],
         "merged_text": "",
@@ -207,6 +238,19 @@ def reconcile_overlap(
         "decision": "kept_current_low_confidence",
     }
     if len(previous_zone) < 2 or len(current_zone) < 2:
+        # Даже один «вдох вдох» может быть дублем на границе. Удаляем его
+        # исключительно при почти одинаковом абсолютном времени.
+        cleaned_current, removals = boundary_duplicate_cleanup(previous_zone, current_zone, overlap_start, overlap_end)
+        if removals:
+            current_after = current_words[len(current_zone):]
+            diagnostic.update({
+                "boundary_cleanup": removals,
+                "duplicate_tokens": [item["token"] for item in removals],
+                "removed_tokens": len(removals),
+                "decision": "single_exact_boundary_duplicate_removed",
+                "merged_text": " ".join(word.text for word in previous_zone + cleaned_current),
+            })
+            return previous_before + previous_zone + cleaned_current + current_after, diagnostic
         return previous_words + current_words, diagnostic
 
     alignment, similarity = align_overlap(previous_zone, current_zone)
@@ -229,8 +273,12 @@ def reconcile_overlap(
             merged_zone.extend(left_group)
             diagnostic["kept_only_previous"].extend(word.text for word in left_group)
         else:
-            merged_zone.extend(right_group)
-            diagnostic["kept_only_current"].extend(word.text for word in right_group)
+            cleaned_group, removals = boundary_duplicate_cleanup(merged_zone, right_group, overlap_start, overlap_end)
+            diagnostic["boundary_cleanup"].extend(removals)
+            if removals:
+                diagnostic["duplicate_tokens"].extend(item["token"] for item in removals)
+            merged_zone.extend(cleaned_group)
+            diagnostic["kept_only_current"].extend(word.text for word in cleaned_group)
 
     current_after = current_words[len(current_zone):]
     merged = previous_before + merged_zone + current_after

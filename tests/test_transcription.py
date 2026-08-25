@@ -1,6 +1,6 @@
 import unittest
 
-from src.transcription import TimedWord, reconcile_overlap
+from src.transcription import TimedWord, boundary_duplicate_cleanup, reconcile_overlap
 
 
 def timed(words, start=18.0):
@@ -34,3 +34,24 @@ class TranscriptionTests(unittest.TestCase):
         merged, diagnostic = reconcile_overlap(previous, current, 18.0, 20.0)
         self.assertEqual([word.text for word in merged], "да да да да да да".split())
         self.assertEqual(diagnostic["removed_tokens"], 0)
+
+    def test_boundary_cleanup_removes_exact_same_time_duplicate(self) -> None:
+        previous = timed("глубокий вдох".split(), 18.0)
+        current = timed("вдох и выдыхаете".split(), 18.2)
+        kept, removals = boundary_duplicate_cleanup(previous, current, 18.0, 20.0)
+        self.assertEqual([word.text for word in kept], ["и", "выдыхаете"])
+        self.assertEqual([item["token"] for item in removals], ["вдох"])
+
+    def test_boundary_cleanup_keeps_real_repetition_with_different_time(self) -> None:
+        previous = [TimedWord("да", 18.0, 18.1)]
+        current = [TimedWord("да", 18.8, 18.9)]
+        kept, removals = boundary_duplicate_cleanup(previous, current, 18.0, 20.0)
+        self.assertEqual(kept, current)
+        self.assertEqual(removals, [])
+
+    def test_reconcile_removes_single_duplicate_only_at_same_time(self) -> None:
+        previous = [TimedWord("вдох", 18.0, 18.2)]
+        current = [TimedWord("вдох", 18.05, 18.25), TimedWord("дальше", 21.0, 21.2)]
+        merged, diagnostic = reconcile_overlap(previous, current, 18.0, 20.0)
+        self.assertEqual([word.text for word in merged], ["вдох", "дальше"])
+        self.assertEqual(diagnostic["decision"], "single_exact_boundary_duplicate_removed")
