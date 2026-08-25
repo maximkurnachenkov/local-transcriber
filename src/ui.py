@@ -11,6 +11,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from src.settings import load_settings, save_settings
+from src.exporters import output_path
 from src.transcription import TranscriptionCancelled, transcribe_file
 
 class TranscriberApp:
@@ -74,7 +75,7 @@ class TranscriberApp:
         if not path.is_file():
             messagebox.showerror("Нет файла", "Выберите существующий аудио- или видеофайл.")
             return
-        result = path.with_name(f"{path.stem}{'_первые_6_минут' if self.test_var.get() else ''}.txt")
+        result = output_path(path, is_test=self.test_var.get())
         if result.exists() and not messagebox.askyesno("Файл уже существует", f"Перезаписать файл?\n{result.name}"):
             return
         self.is_running = True
