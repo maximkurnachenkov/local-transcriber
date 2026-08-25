@@ -1,0 +1,36 @@
+import unittest
+
+from src.transcription import TimedWord, reconcile_overlap
+
+
+def timed(words, start=18.0):
+    return [TimedWord(word, start + index * 0.2, start + index * 0.2 + 0.15) for index, word in enumerate(words)]
+
+
+class TranscriptionTests(unittest.TestCase):
+    def test_exact_duplicate_is_kept_once(self) -> None:
+        previous = timed("мы переходим в храмовое пространство".split())
+        current = timed("мы переходим в храмовое пространство".split()) + timed(["дальше"], 21.0)
+        merged, diagnostic = reconcile_overlap(previous, current, 18.0, 20.0)
+        self.assertEqual([word.text for word in merged], "мы переходим в храмовое пространство дальше".split())
+        self.assertEqual(diagnostic["decision"], "merged_high_confidence")
+
+    def test_partial_duplicate_keeps_word_present_only_in_previous(self) -> None:
+        previous = timed("вы всегда можете регулировать глубину".split())
+        current = timed("можете регулировать".split(), 18.4) + timed(["дальше"], 21.0)
+        merged, diagnostic = reconcile_overlap(previous, current, 18.0, 20.0)
+        self.assertEqual([word.text for word in merged], "вы всегда можете регулировать глубину дальше".split())
+        self.assertIn("глубину", diagnostic["kept_only_previous"])
+
+    def test_fuzzy_duplicate_adds_only_new_tail(self) -> None:
+        previous = timed("а у тебя ну я не знаю как то".split())
+        current = timed("а у тебя ну я не знаю как это".split()) + timed("ну короче".split(), 21.0)
+        merged, _diagnostic = reconcile_overlap(previous, current, 18.0, 20.0)
+        self.assertEqual([word.text for word in merged], "а у тебя ну я не знаю как то ну короче".split())
+
+    def test_equal_phrase_outside_overlap_is_not_removed(self) -> None:
+        previous = timed("да да да".split(), 10.0)
+        current = timed("да да да".split(), 25.0)
+        merged, diagnostic = reconcile_overlap(previous, current, 18.0, 20.0)
+        self.assertEqual([word.text for word in merged], "да да да да да да".split())
+        self.assertEqual(diagnostic["removed_tokens"], 0)
