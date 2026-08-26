@@ -11,6 +11,7 @@ from pathlib import Path
 from src.logging_setup import configure_logging
 from src.queue_controller import QueueController
 from src.queue_ui import QueueSettingsWindow
+from src.single_instance import acquire_queue_instance
 from src.transcription import prepare_windows_dlls
 from src.tray import TrayController
 from src.ui import TranscriberApp
@@ -20,6 +21,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Локальный транскрибатор аудио")
     parser.add_argument("file", nargs="?", type=Path, help="аудио- или видеофайл")
     parser.add_argument("--queue", action="store_true", help="запустить фоновую очередь")
+    parser.add_argument("--queue-settings", action="store_true", help="после запуска открыть настройки очереди")
     return parser.parse_args()
 
 
@@ -28,6 +30,9 @@ def main() -> int:
     logging.info("Application started. Python: %s", sys.version.replace("\n", " "))
     prepare_windows_dlls()
     args = parse_args()
+    if args.queue and not acquire_queue_instance():
+        logging.info("Queue launch ignored because it is already running")
+        return 0
     if args.file and not args.file.is_file():
         logging.warning("File does not exist: %s", args.file)
     root = tk.Tk()
@@ -45,10 +50,10 @@ def main() -> int:
                 queue.start()
             except Exception:
                 logging.exception("Could not start queue at application startup")
-        else:
+        if args.queue_settings or not queue.is_configured():
             # На первом запуске нельзя оставлять пользователя с невидимой
-            # программой: сразу показываем выбор папок очереди.
-            logging.info("Queue mode started without configured folders; opening settings")
+            # программой: запускатель очереди сразу показывает её состояние.
+            logging.info("Opening queue settings window")
             root.after(0, open_queue_settings)
     else:
         TranscriberApp(root, args.file, open_queue_settings)

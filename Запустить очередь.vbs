@@ -16,5 +16,5 @@ If Not fso.FileExists(pythonw) Then
 End If
 
 shell.CurrentDirectory = projectFolder
-command = Chr(34) & pythonw & Chr(34) & " -m src.main --queue"
+command = Chr(34) & pythonw & Chr(34) & " -m src.main --queue --queue-settings"
 shell.Run command, 0, False
