@@ -12,6 +12,7 @@ DEFAULT_SETTINGS = {
     "queue_output_dir": "",
     "queue_processed_dir": "",
     "queue_errors_dir": "",
+    "queue_base_dir": "",
     "queue_interval_minutes": 1,
     "queue_test_mode": False,
     "queue_autostart": False,

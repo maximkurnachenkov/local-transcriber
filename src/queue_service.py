@@ -72,6 +72,9 @@ class TranscriptionQueue:
         self._thread: threading.Thread | None = None
 
     def validate(self) -> None:
+        destinations = (self.config.incoming, self.config.output, self.config.processed, self.config.errors)
+        if len({path.resolve() for path in destinations}) != len(destinations):
+            raise ValueError("Для Входящих, Результатов, Транскрибированных и Ошибок нужны четыре разные папки.")
         for path in (self.config.incoming, self.config.output, self.config.processed, self.config.errors):
             if not str(path).strip():
                 raise ValueError("Выберите все четыре папки очереди.")

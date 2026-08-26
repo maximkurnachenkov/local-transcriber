@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import tkinter as tk
+from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from src.logging_setup import log_directory
@@ -19,6 +20,7 @@ class QueueSettingsWindow:
         self.window.title("Настройки очереди")
         self.window.resizable(True, False)
         data = controller.settings()
+        self.base_dir = tk.StringVar(value=str(data["queue_base_dir"]))
         self.paths = {
             "queue_input_dir": tk.StringVar(value=str(data["queue_input_dir"])),
             "queue_output_dir": tk.StringVar(value=str(data["queue_output_dir"])),
@@ -33,26 +35,30 @@ class QueueSettingsWindow:
         frame.grid(sticky="nsew")
         self.window.columnconfigure(0, weight=1)
         frame.columnconfigure(1, weight=1)
+        ttk.Label(frame, text="Основной каталог:").grid(row=0, column=0, sticky="w", pady=(0, 8))
+        ttk.Entry(frame, textvariable=self.base_dir, width=52).grid(row=0, column=1, sticky="ew", padx=8, pady=(0, 8))
+        ttk.Button(frame, text="Выбрать…", command=self.choose_base_folder).grid(row=0, column=2, pady=(0, 8))
+        ttk.Label(frame, text="При выборе создаются стандартные подпапки. Ниже их можно изменить отдельно.", foreground="#555555").grid(row=1, column=1, columnspan=2, sticky="w", padx=8, pady=(0, 10))
         labels = (
             ("queue_input_dir", "Входящие:"),
             ("queue_output_dir", "Результаты:"),
             ("queue_processed_dir", "Транскрибированные:"),
             ("queue_errors_dir", "Ошибки:"),
         )
-        for row, (key, label) in enumerate(labels):
+        for row, (key, label) in enumerate(labels, start=2):
             ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w", pady=4)
             ttk.Entry(frame, textvariable=self.paths[key], width=52).grid(row=row, column=1, sticky="ew", padx=8, pady=4)
             ttk.Button(frame, text="Выбрать…", command=lambda item=key: self.choose_folder(item)).grid(row=row, column=2, pady=4)
-        ttk.Checkbutton(frame, text="Тестовый режим: только первые 6 минут", variable=self.test_mode).grid(row=4, column=0, columnspan=3, sticky="w", pady=(12, 2))
-        ttk.Checkbutton(frame, text="Запускать очередь при входе в Windows", variable=self.autostart).grid(row=5, column=0, columnspan=3, sticky="w", pady=2)
-        ttk.Label(frame, text="Проверять папку каждые:").grid(row=6, column=0, sticky="w", pady=(12, 4))
-        ttk.Combobox(frame, state="readonly", values=INTERVALS, width=7, textvariable=self.interval).grid(row=6, column=1, sticky="w", padx=8, pady=(12, 4))
-        ttk.Label(frame, text="минут").grid(row=6, column=1, sticky="w", padx=(78, 0), pady=(12, 4))
-        ttk.Separator(frame).grid(row=7, column=0, columnspan=3, sticky="ew", pady=10)
-        ttk.Label(frame, text="Состояние:").grid(row=8, column=0, sticky="nw")
-        ttk.Label(frame, textvariable=self.status, wraplength=430).grid(row=8, column=1, columnspan=2, sticky="w", padx=8)
+        ttk.Checkbutton(frame, text="Тестовый режим: только первые 6 минут", variable=self.test_mode).grid(row=6, column=0, columnspan=3, sticky="w", pady=(12, 2))
+        ttk.Checkbutton(frame, text="Запускать очередь при входе в Windows", variable=self.autostart).grid(row=7, column=0, columnspan=3, sticky="w", pady=2)
+        ttk.Label(frame, text="Проверять папку каждые:").grid(row=8, column=0, sticky="w", pady=(12, 4))
+        ttk.Combobox(frame, state="readonly", values=INTERVALS, width=7, textvariable=self.interval).grid(row=8, column=1, sticky="w", padx=8, pady=(12, 4))
+        ttk.Label(frame, text="минут").grid(row=8, column=1, sticky="w", padx=(78, 0), pady=(12, 4))
+        ttk.Separator(frame).grid(row=9, column=0, columnspan=3, sticky="ew", pady=10)
+        ttk.Label(frame, text="Состояние:").grid(row=10, column=0, sticky="nw")
+        ttk.Label(frame, textvariable=self.status, wraplength=430).grid(row=10, column=1, columnspan=2, sticky="w", padx=8)
         buttons = ttk.Frame(frame)
-        buttons.grid(row=9, column=0, columnspan=3, sticky="e", pady=(16, 0))
+        buttons.grid(row=11, column=0, columnspan=3, sticky="e", pady=(16, 0))
         ttk.Button(buttons, text="Открыть журнал", command=self.open_log).grid(row=0, column=0, padx=5)
         ttk.Button(buttons, text="Остановить очередь", command=self.stop).grid(row=0, column=1, padx=5)
         ttk.Button(buttons, text="Сохранить и запустить", command=self.save_and_start).grid(row=0, column=2, padx=5)
@@ -63,8 +69,24 @@ class QueueSettingsWindow:
         if selected:
             self.paths[key].set(selected)
 
+    def choose_base_folder(self) -> None:
+        selected = filedialog.askdirectory(parent=self.window, title="Выберите основной каталог очереди")
+        if not selected:
+            return
+        base = Path(selected)
+        self.base_dir.set(str(base))
+        standard = {
+            "queue_input_dir": base / "Входящие",
+            "queue_output_dir": base / "Результаты",
+            "queue_processed_dir": base / "Транскрибированные",
+            "queue_errors_dir": base / "Ошибки",
+        }
+        for key, folder in standard.items():
+            folder.mkdir(parents=True, exist_ok=True)
+            self.paths[key].set(str(folder))
+
     def values(self) -> dict[str, str | bool | int]:
-        return {**{key: item.get().strip() for key, item in self.paths.items()}, "queue_test_mode": self.test_mode.get(), "queue_autostart": self.autostart.get(), "queue_interval_minutes": self.interval.get()}
+        return {**{key: item.get().strip() for key, item in self.paths.items()}, "queue_base_dir": self.base_dir.get().strip(), "queue_test_mode": self.test_mode.get(), "queue_autostart": self.autostart.get(), "queue_interval_minutes": self.interval.get()}
 
     def save_and_start(self) -> None:
         values = self.values()

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+import logging
 from pathlib import Path
 from typing import Callable
 
@@ -27,8 +28,14 @@ class QueueController:
         ))
 
     def save(self, values: dict[str, str | bool | int]) -> None:
+        try:
+            set_autostart(bool(values.get("queue_autostart", False)))
+        except OSError as error:
+            # Автозапуск — дополнительная функция. Запрет на изменение реестра
+            # не должен мешать обычной очереди.
+            logging.warning("Could not configure Windows autostart: %s", error)
+            values = {**values, "queue_autostart": False}
         save_settings(values)
-        set_autostart(bool(values.get("queue_autostart", False)))
         # Период можно менять на ходу: будим поток, и следующее ожидание уже
         # будет с новым значением. Остальные изменения вступят в силу после
         # остановки/нового запуска, чтобы не изменить назначение текущего файла.

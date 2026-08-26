@@ -25,18 +25,22 @@ def set_autostart(enabled: bool) -> None:
         return
     import winreg
 
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
-        if enabled:
-            winreg.SetValueEx(key, APP_VALUE_NAME, 0, winreg.REG_SZ, startup_command())
-        else:
-            try:
+    # При выключенной галочке вообще не обращаемся к реестру. Это важно для
+    # рабочих компьютеров, где запись автозапуска запрещена политикой Windows.
+    if not enabled:
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
                 existing, _ = winreg.QueryValueEx(key, APP_VALUE_NAME)
-                # Не трогаем запись с тем же именем, если её создала не эта
-                # копия приложения.
-                if existing == startup_command():
-                    winreg.DeleteValue(key, APP_VALUE_NAME)
-            except FileNotFoundError:
-                pass
+        except FileNotFoundError:
+            return
+        if existing != startup_command():
+            return
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
+            winreg.DeleteValue(key, APP_VALUE_NAME)
+        return
+
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
+        winreg.SetValueEx(key, APP_VALUE_NAME, 0, winreg.REG_SZ, startup_command())
 
 
 def is_autostart_enabled() -> bool:

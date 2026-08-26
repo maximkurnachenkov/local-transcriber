@@ -98,3 +98,10 @@ class QueueTests(unittest.TestCase):
             path.write_text("old", encoding="utf-8")
             self.assertNotEqual(unique_path(path), path)
 
+    def test_rejects_same_folder_for_two_queue_roles(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            same = root / "one-folder"
+            queue = TranscriptionQueue(QueueConfig(same, same, root / "processed", root / "errors"))
+            with self.assertRaisesRegex(ValueError, "четыре разные"):
+                queue.validate()
