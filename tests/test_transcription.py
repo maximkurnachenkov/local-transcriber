@@ -1,6 +1,8 @@
+import os
+import subprocess
 import unittest
 
-from src.transcription import TimedWord, boundary_duplicate_cleanup, reconcile_overlap
+from src.transcription import TimedWord, boundary_duplicate_cleanup, hidden_process_options, reconcile_overlap
 
 
 def timed(words, start=18.0):
@@ -8,6 +10,13 @@ def timed(words, start=18.0):
 
 
 class TranscriptionTests(unittest.TestCase):
+    def test_media_commands_are_hidden_on_windows(self) -> None:
+        options = hidden_process_options()
+        if os.name == "nt":
+            self.assertEqual(options, {"creationflags": subprocess.CREATE_NO_WINDOW})
+        else:
+            self.assertEqual(options, {})
+
     def test_exact_duplicate_is_kept_once(self) -> None:
         previous = timed("мы переходим в храмовое пространство".split())
         current = timed("мы переходим в храмовое пространство".split()) + timed(["дальше"], 21.0)

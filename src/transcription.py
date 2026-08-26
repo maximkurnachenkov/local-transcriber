@@ -53,6 +53,13 @@ def find_media_tool(name: str) -> str | None:
     return None
 
 
+def hidden_process_options() -> dict[str, int]:
+    """Не даёт краткому окну FFmpeg отнять фокус у пользователя в Windows."""
+    if os.name == "nt":
+        return {"creationflags": subprocess.CREATE_NO_WINDOW}
+    return {}
+
+
 def prepare_windows_dlls() -> None:
     """Не даёт библиотеке распознавания случайно загрузить старые DLL Office."""
     if os.name != "nt":
@@ -316,7 +323,14 @@ def transcribe_with_gigaam(
     model = gigaam.load_model("v3_rnnt")
     limit = TEST_DURATION_SECONDS if test_first_six_minutes else None
     duration_command = [ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(audio_path)]
-    duration = float(subprocess.check_output(duration_command, text=True, encoding="utf-8").strip())
+    duration = float(
+        subprocess.check_output(
+            duration_command,
+            text=True,
+            encoding="utf-8",
+            **hidden_process_options(),
+        ).strip()
+    )
     duration = min(duration, limit) if limit else duration
     # Модель рассчитана на короткие фрагменты. Перекрытие в 2 секунды не
     # даёт потерять слова, которые попали на границу двух кусков.
@@ -328,7 +342,11 @@ def transcribe_with_gigaam(
             if should_cancel():
                 raise TranscriptionCancelled()
             chunk_path = Path(temp) / f"{int(start * 1000):08d}.wav"
-            subprocess.run([ffmpeg, "-y", "-v", "error", "-ss", str(start), "-t", str(min(chunk_seconds, duration - start)), "-i", str(audio_path), "-ar", "16000", "-ac", "1", str(chunk_path)], check=True)
+            subprocess.run(
+                [ffmpeg, "-y", "-v", "error", "-ss", str(start), "-t", str(min(chunk_seconds, duration - start)), "-i", str(audio_path), "-ar", "16000", "-ac", "1", str(chunk_path)],
+                check=True,
+                **hidden_process_options(),
+            )
             recognized = model.transcribe(str(chunk_path), word_timestamps=True)
             raw_words = getattr(recognized, "words", None)
             if raw_words:
