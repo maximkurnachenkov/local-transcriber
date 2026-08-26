@@ -57,7 +57,13 @@ def main() -> int:
     if args.queue:
         root.withdraw()
         tray = TrayController(root, queue, open_queue_settings)
-        tray.run()
+        try:
+            tray.run()
+        except Exception:
+            # Даже если область уведомлений Windows недоступна, настройки и
+            # очередь должны остаться доступными, а причина — попасть в журнал.
+            logging.exception("Could not initialize tray icon")
+            root.deiconify()
         if queue.is_configured():
             try:
                 queue.start()
