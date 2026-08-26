@@ -46,3 +46,10 @@ class QueueSettingsWindowTests(unittest.TestCase):
         settings = self.make_window(QueueStatus("Транскрибируется", Path("C:/work/lesson.mp3")))
 
         self.assertEqual(settings.status_text(), "Транскрибируется\nlesson.mp3")
+
+    def test_update_status_does_not_use_a_temporary_message(self):
+        settings = self.make_window(QueueStatus("Очередь пуста"))
+
+        settings.update_status()
+
+        self.assertEqual(settings.status.values, ["Очередь пуста"])

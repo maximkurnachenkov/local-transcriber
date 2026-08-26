@@ -24,3 +24,22 @@ class QueueControllerTests(unittest.TestCase):
 
         self.assertTrue(controller.check_now())
         self.assertEqual(triggered, [True])
+
+    def test_start_does_not_repeat_a_check_for_an_running_queue(self):
+        controller = QueueController()
+        triggered = []
+        controller.queue = type(
+            "RunningQueue",
+            (),
+            {"is_running": True, "trigger_now": lambda _self: triggered.append(True)},
+        )()
+        controller.settings = lambda: {  # type: ignore[method-assign]
+            "queue_input_dir": "in",
+            "queue_output_dir": "out",
+            "queue_processed_dir": "processed",
+            "queue_errors_dir": "errors",
+        }
+
+        controller.start()
+
+        self.assertEqual(triggered, [])

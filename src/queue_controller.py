@@ -48,7 +48,9 @@ class QueueController:
         if not self.is_configured(data):
             raise ValueError("Сначала выберите четыре папки очереди.")
         if self.queue and self.queue.is_running:
-            self.queue.trigger_now()
+            # Настройки уже сохранены выше; если очередь работает, не запускаем
+            # повторную проверку второй раз. Это делает save_and_start ровно
+            # одно действие, а не два подряд.
             return
         config = QueueConfig(
             incoming=Path(str(data["queue_input_dir"])),

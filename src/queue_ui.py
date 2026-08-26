@@ -132,13 +132,13 @@ class QueueSettingsWindow:
         try:
             self.controller.save(values)
             self.controller.start()
-            self.status.set("Проверка папки запущена.")
+            self.update_status()
         except Exception as error:
             messagebox.showerror("Не удалось запустить очередь", str(error), parent=self.window)
 
     def stop(self) -> None:
         self.controller.stop()
-        self.status.set("Остановка после текущего файла…")
+        self.update_status()
 
     def open_log(self) -> None:
         directory = log_directory()
@@ -146,14 +146,18 @@ class QueueSettingsWindow:
         os.startfile(directory)  # type: ignore[attr-defined]
 
     def refresh_status(self) -> None:
+        self.update_status()
+        if self.window.winfo_exists():
+            self.window.after(1000, self.refresh_status)
+
+    def update_status(self) -> None:
+        """Показывает только состояние, полученное от очереди."""
         text = self.status_text()
         # Tcl/Tk перерисовывает метку даже при записи точно такого же текста.
         # Не трогаем окно, пока очередь действительно не сообщила новое состояние.
         if text != self._shown_status:
             self.status.set(text)
             self._shown_status = text
-        if self.window.winfo_exists():
-            self.window.after(1000, self.refresh_status)
 
     def status_text(self) -> str:
         current = self.controller.status
