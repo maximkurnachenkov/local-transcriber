@@ -9,13 +9,17 @@ import tkinter as tk
 from pathlib import Path
 
 from src.logging_setup import configure_logging
+from src.queue_controller import QueueController
+from src.queue_ui import QueueSettingsWindow
 from src.transcription import prepare_windows_dlls
+from src.tray import TrayController
 from src.ui import TranscriberApp
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Локальный транскрибатор аудио")
     parser.add_argument("file", nargs="?", type=Path, help="аудио- или видеофайл")
+    parser.add_argument("--queue", action="store_true", help="запустить фоновую очередь")
     return parser.parse_args()
 
 
@@ -27,7 +31,26 @@ def main() -> int:
     if args.file and not args.file.is_file():
         logging.warning("File does not exist: %s", args.file)
     root = tk.Tk()
-    TranscriberApp(root, args.file)
+    queue = QueueController()
+
+    def open_queue_settings() -> None:
+        QueueSettingsWindow(root, queue)
+
+    if args.queue:
+        root.withdraw()
+        tray = TrayController(root, queue, open_queue_settings)
+        tray.run()
+        if queue.is_configured():
+            try:
+                queue.start()
+            except Exception:
+                logging.exception("Could not start queue at application startup")
+        else:
+            # Первый запуск не должен открывать пустое основное окно: настройки
+            # доступны через иконку возле часов.
+            logging.info("Queue mode started without configured folders")
+    else:
+        TranscriberApp(root, args.file, open_queue_settings)
     root.mainloop()
     return 0
 

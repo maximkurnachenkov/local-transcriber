@@ -1,0 +1,100 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from src.exporters import output_path
+from src.queue_service import QueueConfig, TranscriptionQueue, unique_path
+
+
+class QueueTests(unittest.TestCase):
+    def make_queue(self, root: Path, transcribe, clock: list[float]) -> TranscriptionQueue:
+        return TranscriptionQueue(
+            QueueConfig(root / "incoming", root / "output", root / "processed", root / "errors", test_mode=True),
+            transcribe=transcribe,
+            now=lambda: clock[0],
+        )
+
+    @staticmethod
+    def successful_transcribe(source: Path, _cancel, _progress, test_mode: bool) -> Path:
+        result = source.with_name(output_path(source, test_mode).name)
+        result.write_text("готовый текст", encoding="utf-8")
+        return result
+
+    def test_waits_until_file_size_has_been_stable_for_a_minute(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            clock = [0.0]
+            queue = self.make_queue(root, self.successful_transcribe, clock)
+            source = queue.config.incoming / "lesson.mp3"
+            source.parent.mkdir(parents=True)
+            source.write_bytes(b"audio")
+
+            queue.scan_once()
+            self.assertTrue(source.exists())
+            clock[0] = 59.0
+            queue.scan_once()
+            self.assertTrue(source.exists())
+            clock[0] = 60.0
+            queue.scan_once()
+
+            self.assertFalse(source.exists())
+            self.assertTrue((queue.config.output / "transcription_lesson_первые_6_минут.txt").is_file())
+            self.assertTrue((queue.config.processed / "lesson.mp3").is_file())
+
+    def test_preserves_subfolders_for_result_and_processed_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            clock = [0.0]
+            queue = self.make_queue(root, self.successful_transcribe, clock)
+            source = queue.config.incoming / "course" / "day 1" / "recording.mp4"
+            source.parent.mkdir(parents=True)
+            source.write_bytes(b"video")
+            queue.scan_once()
+            clock[0] = 60.0
+            queue.scan_once()
+
+            self.assertTrue((queue.config.output / "course" / "day 1" / "transcription_recording_первые_6_минут.txt").exists())
+            self.assertTrue((queue.config.processed / "course" / "day 1" / "recording.mp4").exists())
+
+    def test_second_error_moves_source_and_reason_to_errors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            clock = [0.0]
+            attempts = []
+
+            def fails(source, _cancel, _progress, _test):
+                attempts.append(source)
+                raise RuntimeError("повреждённый файл")
+
+            queue = self.make_queue(root, fails, clock)
+            source = queue.config.incoming / "broken.wav"
+            source.parent.mkdir(parents=True)
+            source.write_bytes(b"not audio")
+            queue.scan_once()
+            clock[0] = 60.0
+            queue.scan_once()
+
+            error_source = queue.config.errors / "broken.wav"
+            self.assertEqual(len(attempts), 2)
+            self.assertTrue(error_source.exists())
+            self.assertIn("повреждённый файл", (queue.config.errors / "broken.wav.error.txt").read_text(encoding="utf-8"))
+
+    def test_recovers_unfinished_file_from_working_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            queue = self.make_queue(root, self.successful_transcribe, [0.0])
+            unfinished = queue.config.working / "nested" / "waiting.m4a"
+            unfinished.parent.mkdir(parents=True)
+            unfinished.write_bytes(b"audio")
+
+            queue.recover_working_files()
+
+            self.assertTrue((queue.config.incoming / "nested" / "waiting.m4a").is_file())
+            self.assertFalse(unfinished.exists())
+
+    def test_unique_path_never_overwrites_existing_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "result.txt"
+            path.write_text("old", encoding="utf-8")
+            self.assertNotEqual(unique_path(path), path)
+

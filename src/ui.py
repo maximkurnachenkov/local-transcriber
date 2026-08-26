@@ -15,7 +15,7 @@ from src.exporters import output_path
 from src.transcription import TranscriptionCancelled, transcribe_file
 
 class TranscriberApp:
-    def __init__(self, root: tk.Tk, initial_file: Path | None = None) -> None:
+    def __init__(self, root: tk.Tk, initial_file: Path | None = None, open_queue_settings=None) -> None:
         self.root = root
         self.root.title("Локальный транскрибатор")
         self.root.minsize(560, 250)
@@ -23,6 +23,7 @@ class TranscriberApp:
         self.cancel_requested = threading.Event()
         self.is_running = False
         self.result_file: Path | None = None
+        self.open_queue_settings = open_queue_settings
         settings = load_settings()
 
         self.file_var = tk.StringVar(value=str(initial_file) if initial_file else "")
@@ -62,6 +63,8 @@ class TranscriberApp:
         self.start_button.grid(row=0, column=1, padx=6)
         self.cancel_button = ttk.Button(buttons, text="Отмена", command=self.cancel, state="disabled")
         self.cancel_button.grid(row=0, column=2)
+        if self.open_queue_settings:
+            ttk.Button(buttons, text="Автоматическая очередь…", command=self.open_queue_settings).grid(row=0, column=3, padx=(6, 0))
         root.protocol("WM_DELETE_WINDOW", self.on_close)
         self.root.after(100, self.consume_events)
 

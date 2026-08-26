@@ -1,0 +1,97 @@
+"""Окно настройки автоматической очереди."""
+
+from __future__ import annotations
+
+import os
+import tkinter as tk
+from tkinter import filedialog, messagebox, ttk
+
+from src.logging_setup import log_directory
+from src.queue_controller import QueueController
+
+INTERVALS = (1, 5, 10, 15, 30, 60)
+
+
+class QueueSettingsWindow:
+    def __init__(self, root: tk.Tk, controller: QueueController) -> None:
+        self.controller = controller
+        self.window = tk.Toplevel(root)
+        self.window.title("Настройки очереди")
+        self.window.resizable(True, False)
+        data = controller.settings()
+        self.paths = {
+            "queue_input_dir": tk.StringVar(value=str(data["queue_input_dir"])),
+            "queue_output_dir": tk.StringVar(value=str(data["queue_output_dir"])),
+            "queue_processed_dir": tk.StringVar(value=str(data["queue_processed_dir"])),
+            "queue_errors_dir": tk.StringVar(value=str(data["queue_errors_dir"])),
+        }
+        self.test_mode = tk.BooleanVar(value=bool(data["queue_test_mode"]))
+        self.autostart = tk.BooleanVar(value=bool(data["queue_autostart"]))
+        self.interval = tk.IntVar(value=int(data["queue_interval_minutes"]))
+        self.status = tk.StringVar(value=controller.status.text)
+        frame = ttk.Frame(self.window, padding=16)
+        frame.grid(sticky="nsew")
+        self.window.columnconfigure(0, weight=1)
+        frame.columnconfigure(1, weight=1)
+        labels = (
+            ("queue_input_dir", "Входящие:"),
+            ("queue_output_dir", "Результаты:"),
+            ("queue_processed_dir", "Транскрибированные:"),
+            ("queue_errors_dir", "Ошибки:"),
+        )
+        for row, (key, label) in enumerate(labels):
+            ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w", pady=4)
+            ttk.Entry(frame, textvariable=self.paths[key], width=52).grid(row=row, column=1, sticky="ew", padx=8, pady=4)
+            ttk.Button(frame, text="Выбрать…", command=lambda item=key: self.choose_folder(item)).grid(row=row, column=2, pady=4)
+        ttk.Checkbutton(frame, text="Тестовый режим: только первые 6 минут", variable=self.test_mode).grid(row=4, column=0, columnspan=3, sticky="w", pady=(12, 2))
+        ttk.Checkbutton(frame, text="Запускать очередь при входе в Windows", variable=self.autostart).grid(row=5, column=0, columnspan=3, sticky="w", pady=2)
+        ttk.Label(frame, text="Проверять папку каждые:").grid(row=6, column=0, sticky="w", pady=(12, 4))
+        ttk.Combobox(frame, state="readonly", values=INTERVALS, width=7, textvariable=self.interval).grid(row=6, column=1, sticky="w", padx=8, pady=(12, 4))
+        ttk.Label(frame, text="минут").grid(row=6, column=1, sticky="w", padx=(78, 0), pady=(12, 4))
+        ttk.Separator(frame).grid(row=7, column=0, columnspan=3, sticky="ew", pady=10)
+        ttk.Label(frame, text="Состояние:").grid(row=8, column=0, sticky="nw")
+        ttk.Label(frame, textvariable=self.status, wraplength=430).grid(row=8, column=1, columnspan=2, sticky="w", padx=8)
+        buttons = ttk.Frame(frame)
+        buttons.grid(row=9, column=0, columnspan=3, sticky="e", pady=(16, 0))
+        ttk.Button(buttons, text="Открыть журнал", command=self.open_log).grid(row=0, column=0, padx=5)
+        ttk.Button(buttons, text="Остановить очередь", command=self.stop).grid(row=0, column=1, padx=5)
+        ttk.Button(buttons, text="Сохранить и запустить", command=self.save_and_start).grid(row=0, column=2, padx=5)
+        self.refresh_status()
+
+    def choose_folder(self, key: str) -> None:
+        selected = filedialog.askdirectory(parent=self.window, title="Выберите папку")
+        if selected:
+            self.paths[key].set(selected)
+
+    def values(self) -> dict[str, str | bool | int]:
+        return {**{key: item.get().strip() for key, item in self.paths.items()}, "queue_test_mode": self.test_mode.get(), "queue_autostart": self.autostart.get(), "queue_interval_minutes": self.interval.get()}
+
+    def save_and_start(self) -> None:
+        values = self.values()
+        if not all(str(values[key]).strip() for key in self.paths):
+            messagebox.showerror("Не выбраны папки", "Выберите Входящие, Результаты, Транскрибированные и Ошибки.", parent=self.window)
+            return
+        try:
+            self.controller.save(values)
+            self.controller.start()
+            self.status.set("Проверка папки запущена.")
+        except Exception as error:
+            messagebox.showerror("Не удалось запустить очередь", str(error), parent=self.window)
+
+    def stop(self) -> None:
+        self.controller.stop()
+        self.status.set("Остановка после текущего файла…")
+
+    def open_log(self) -> None:
+        directory = log_directory()
+        directory.mkdir(parents=True, exist_ok=True)
+        os.startfile(directory)  # type: ignore[attr-defined]
+
+    def refresh_status(self) -> None:
+        current = self.controller.status
+        text = current.text
+        if current.current_file:
+            text += f"\n{current.current_file.name}"
+        self.status.set(text)
+        if self.window.winfo_exists():
+            self.window.after(500, self.refresh_status)

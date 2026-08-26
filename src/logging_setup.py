@@ -10,9 +10,13 @@ from pathlib import Path
 _crash_file = None
 
 
+def log_directory() -> Path:
+    return Path(os.environ.get("LOCALAPPDATA", Path.home())) / "LocalTranscriber" / "logs"
+
+
 def configure_logging() -> Path:
     global _crash_file
-    log_dir = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "LocalTranscriber" / "logs"
+    log_dir = log_directory()
     log_file = log_dir / "transcriber.log"
     try:
         log_dir.mkdir(parents=True, exist_ok=True)
