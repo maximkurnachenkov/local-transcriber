@@ -13,6 +13,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from types import ModuleType
 
 from src.exporters import output_path, write_transcript
 
@@ -58,6 +59,26 @@ def hidden_process_options() -> dict[str, int]:
     if os.name == "nt":
         return {"creationflags": subprocess.CREATE_NO_WINDOW}
     return {}
+
+
+def hide_gigaam_ffmpeg_windows(preprocess_module: ModuleType) -> None:
+    """Скрывает FFmpeg, который GigaAM сам запускает для каждого фрагмента.
+
+    GigaAM импортирует ``subprocess.run`` в свой модуль заранее. Поэтому
+    настройки нашего собственного запуска FFmpeg на него не распространяются.
+    Меняем только эту локальную функцию библиотеки, не трогая модель и её
+    распознавание.
+    """
+    if os.name != "nt" or getattr(preprocess_module, "_local_transcriber_hidden_run", False):
+        return
+    original_run = preprocess_module.run
+
+    def run_hidden(*args, **kwargs):
+        kwargs.setdefault("creationflags", subprocess.CREATE_NO_WINDOW)
+        return original_run(*args, **kwargs)
+
+    preprocess_module.run = run_hidden
+    preprocess_module._local_transcriber_hidden_run = True
 
 
 def prepare_windows_dlls() -> None:
@@ -311,6 +332,10 @@ def transcribe_with_gigaam(
                 "Запустите scripts\\setup.ps1 и дождитесь строки Done."
             ) from error
         raise RuntimeError("GigaAM не установлен. Запустите scripts\\setup.ps1 после обновления проекта.") from error
+    # GigaAM запускает собственный FFmpeg при каждом model.transcribe().
+    # Без этого патча Windows кратко показывает консоль и отнимает фокус.
+    import gigaam.preprocess
+    hide_gigaam_ffmpeg_windows(gigaam.preprocess)
     ffmpeg, ffprobe = find_media_tool("ffmpeg"), find_media_tool("ffprobe")
     if not ffmpeg or not ffprobe:
         raise RuntimeError("Не найден FFmpeg. Запустите scripts\\setup.ps1.")

@@ -1,8 +1,15 @@
 import os
 import subprocess
 import unittest
+from types import ModuleType
 
-from src.transcription import TimedWord, boundary_duplicate_cleanup, hidden_process_options, reconcile_overlap
+from src.transcription import (
+    TimedWord,
+    boundary_duplicate_cleanup,
+    hidden_process_options,
+    hide_gigaam_ffmpeg_windows,
+    reconcile_overlap,
+)
 
 
 def timed(words, start=18.0):
@@ -16,6 +23,25 @@ class TranscriptionTests(unittest.TestCase):
             self.assertEqual(options, {"creationflags": subprocess.CREATE_NO_WINDOW})
         else:
             self.assertEqual(options, {})
+
+    def test_gigaam_ffmpeg_command_is_hidden_on_windows(self) -> None:
+        calls = []
+        module = ModuleType("test_gigaam_preprocess")
+
+        def original_run(*args, **kwargs):
+            calls.append((args, kwargs))
+            return "done"
+
+        module.run = original_run
+        hide_gigaam_ffmpeg_windows(module)
+        result = module.run(["ffmpeg"], check=True)
+
+        self.assertEqual(result, "done")
+        if os.name == "nt":
+            self.assertEqual(calls[0][1]["creationflags"], subprocess.CREATE_NO_WINDOW)
+            self.assertTrue(module._local_transcriber_hidden_run)
+        else:
+            self.assertNotIn("creationflags", calls[0][1])
 
     def test_exact_duplicate_is_kept_once(self) -> None:
         previous = timed("мы переходим в храмовое пространство".split())

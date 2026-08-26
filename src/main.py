@@ -55,7 +55,6 @@ def main() -> int:
             settings_window = QueueSettingsWindow(
                 root,
                 queue,
-                on_hide=(lambda: tray.notify_minimized()) if tray else None,
                 can_hide_to_tray=tray is not None,
             )
             settings_window.show()

@@ -66,17 +66,6 @@ class TrayController:
             self.icon.stop()
             raise RuntimeError("Не удалось показать значок возле часов.") from self._startup_error
 
-    def notify_minimized(self) -> None:
-        """Явно сообщает, что крестик окна не остановил очередь."""
-        try:
-            self.icon.notify(
-                "Очередь продолжает работать. Открыть настройки можно через значок рядом с часами.",
-                "Локальный транскрибатор",
-            )
-        except Exception:
-            # Уведомления зависят от настроек Windows и не должны мешать очереди.
-            pass
-
     def _command(self, name: str) -> None:
         self.commands.put(name)
 
