@@ -15,9 +15,11 @@ def startup_command() -> str:
     if getattr(sys, "frozen", False):
         return f'"{sys.executable}" --queue'
     project = Path(__file__).resolve().parents[1]
-    python = Path(sys.executable)
-    # При запуске из исходников Windows не гарантирует рабочую папку проекта.
-    return f'cmd.exe /d /s /c "cd /d ""{project}"" && ""{python}"" -m src.main --queue"'
+    launcher = project / "Запуск очереди при входе Windows.vbs"
+    wscript = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "wscript.exe"
+    # Run не задаёт рабочую папку. Отдельный VBS-файл делает это сам и запускает
+    # pythonw без консольного окна, поэтому команда одинакова после перезагрузки.
+    return f'"{wscript}" "{launcher}"'
 
 
 def set_autostart(enabled: bool) -> None:
