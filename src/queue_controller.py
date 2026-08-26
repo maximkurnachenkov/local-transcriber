@@ -65,11 +65,12 @@ class QueueController:
         if self.queue:
             self.queue.stop(cancel_current)
 
-    def check_now(self) -> None:
-        if self.queue:
-            self.queue.trigger_now()
-        else:
-            self.start()
+    def check_now(self) -> bool:
+        """Немедленно проверяет папки или запускает ранее остановленную очередь."""
+        if self.queue and self.queue.is_running:
+            return self.queue.trigger_now()
+        self.start()
+        return True
 
     def _on_status(self, status: QueueStatus) -> None:
         self.status = status
