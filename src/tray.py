@@ -2,24 +2,32 @@
 
 from __future__ import annotations
 
-import os
-import tkinter as tk
-from pathlib import Path
+import queue
+import threading
 
 import pystray
 from PIL import Image, ImageDraw
 
-from src.autostart import set_autostart
-from src.logging_setup import log_directory
-from src.queue_controller import QueueController
-
-
 class TrayController:
-    def __init__(self, root: tk.Tk, queue: QueueController, open_settings) -> None:
-        self.root = root
-        self.queue = queue
-        self.open_settings = open_settings
-        self.icon = pystray.Icon("LocalTranscriber", "Локальный транскрибатор", self._image(), self._menu())
+    """Значок возле часов.
+
+    Pystray вызывает пункты меню в своём потоке. Tkinter из него вызывать
+    нельзя: это бывает причиной зависаний и мерцания окон. Поэтому значок
+    передаёт короткие команды главному потоку через безопасную очередь.
+    """
+
+    def __init__(self, commands: queue.SimpleQueue[str]) -> None:
+        self.commands = commands
+        self._ready = threading.Event()
+        self._startup_error: Exception | None = None
+        # У pystray порядок аргументов: name, icon, title, menu. Именованные
+        # параметры защищают от подмены картинки строкой заголовка.
+        self.icon = pystray.Icon(
+            "LocalTranscriber",
+            icon=self._image(),
+            title="Локальный транскрибатор",
+            menu=self._menu(),
+        )
 
     @staticmethod
     def _image() -> Image.Image:
@@ -33,16 +41,30 @@ class TrayController:
 
     def _menu(self) -> pystray.Menu:
         return pystray.Menu(
-            pystray.MenuItem("Открыть настройки", lambda *_args: self.root.after(0, self.open_settings)),
-            pystray.MenuItem("Запустить очередь", lambda *_args: self.root.after(0, self._check_now)),
-            pystray.MenuItem("Остановить очередь", lambda *_args: self.root.after(0, self.queue.stop)),
-            pystray.MenuItem("Открыть журнал", self._open_log),
-            pystray.MenuItem("Отключить автозапуск", self._disable_autostart),
-            pystray.MenuItem("Выход", lambda *_args: self.root.after(0, self._exit)),
+            pystray.MenuItem("Открыть настройки", lambda *_args: self._command("open_settings")),
+            pystray.MenuItem("Проверить сейчас / запустить очередь", lambda *_args: self._command("check_now")),
+            pystray.MenuItem("Остановить очередь после текущего файла", lambda *_args: self._command("stop")),
+            pystray.MenuItem("Открыть журнал", lambda *_args: self._command("open_log")),
+            pystray.MenuItem("Отключить автозапуск", lambda *_args: self._command("disable_autostart")),
+            pystray.MenuItem("Выход", lambda *_args: self._command("exit")),
         )
 
     def run(self) -> None:
-        self.icon.run_detached()
+        def show_icon(icon: pystray.Icon) -> None:
+            try:
+                icon.visible = True
+            except Exception as error:
+                self._startup_error = error
+            finally:
+                self._ready.set()
+
+        self.icon.run_detached(show_icon)
+        if not self._ready.wait(timeout=3):
+            self.icon.stop()
+            raise RuntimeError("Значок возле часов не подтвердил запуск за 3 секунды.")
+        if self._startup_error:
+            self.icon.stop()
+            raise RuntimeError("Не удалось показать значок возле часов.") from self._startup_error
 
     def notify_minimized(self) -> None:
         """Явно сообщает, что крестик окна не остановил очередь."""
@@ -55,34 +77,8 @@ class TrayController:
             # Уведомления зависят от настроек Windows и не должны мешать очереди.
             pass
 
-    def _open_log(self, *_args) -> None:
-        directory = log_directory()
-        directory.mkdir(parents=True, exist_ok=True)
-        os.startfile(directory)  # type: ignore[attr-defined]
+    def _command(self, name: str) -> None:
+        self.commands.put(name)
 
-    def _check_now(self) -> None:
-        try:
-            self.queue.check_now()
-        except ValueError:
-            self.open_settings()
-
-    def _disable_autostart(self, *_args) -> None:
-        set_autostart(False)
-        data = self.queue.settings()
-        data["queue_autostart"] = False
-        self.queue.save(data)
-
-    def _exit(self, *_args) -> None:
-        # В отличие от обычной остановки, «Выход» отменяет текущую обработку
-        # после безопасного фрагмента, возвращает исходник во «Входящие» и
-        # закрывает всё приложение.
-        self.queue.stop(cancel_current=True)
-        self._wait_for_queue_stop()
-
-    def _wait_for_queue_stop(self) -> None:
-        active = self.queue.queue
-        if active and active.is_running:
-            self.root.after(200, self._wait_for_queue_stop)
-            return
+    def stop(self) -> None:
         self.icon.stop()
-        self.root.destroy()

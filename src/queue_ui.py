@@ -15,9 +15,17 @@ INTERVALS = (1, 5, 10, 15, 30, 60)
 
 
 class QueueSettingsWindow:
-    def __init__(self, root: tk.Tk, controller: QueueController, on_hide: Callable[[], None] | None = None) -> None:
+    def __init__(
+        self,
+        root: tk.Tk,
+        controller: QueueController,
+        on_hide: Callable[[], None] | None = None,
+        can_hide_to_tray: bool = True,
+    ) -> None:
         self.controller = controller
         self.on_hide = on_hide or (lambda: None)
+        self.can_hide_to_tray = can_hide_to_tray
+        self._shown_status: str | None = None
         self.window = tk.Toplevel(root)
         self.window.title("Настройки очереди")
         self.window.resizable(True, False)
@@ -75,6 +83,14 @@ class QueueSettingsWindow:
 
     def hide(self) -> None:
         """Закрытие окна означает сворачивание приложения в трей."""
+        if not self.can_hide_to_tray:
+            messagebox.showwarning(
+                "Значок возле часов недоступен",
+                "Программа не смогла показать значок возле часов. Поэтому окно "
+                "оставлено открытым, чтобы очередь оставалась доступной.",
+                parent=self.window,
+            )
+            return
         self.window.withdraw()
         self.on_hide()
 
@@ -130,10 +146,17 @@ class QueueSettingsWindow:
         os.startfile(directory)  # type: ignore[attr-defined]
 
     def refresh_status(self) -> None:
-        current = self.controller.status
-        text = current.text
-        if current.current_file:
-            text += f"\n{current.current_file.name}"
-        self.status.set(text)
+        text = self.status_text()
+        # Tcl/Tk перерисовывает метку даже при записи точно такого же текста.
+        # Не трогаем окно, пока очередь действительно не сообщила новое состояние.
+        if text != self._shown_status:
+            self.status.set(text)
+            self._shown_status = text
         if self.window.winfo_exists():
-            self.window.after(500, self.refresh_status)
+            self.window.after(1000, self.refresh_status)
+
+    def status_text(self) -> str:
+        current = self.controller.status
+        if current.current_file:
+            return f"{current.text}\n{current.current_file.name}"
+        return current.text
