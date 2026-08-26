@@ -46,9 +46,10 @@ def main() -> int:
             except Exception:
                 logging.exception("Could not start queue at application startup")
         else:
-            # Первый запуск не должен открывать пустое основное окно: настройки
-            # доступны через иконку возле часов.
-            logging.info("Queue mode started without configured folders")
+            # На первом запуске нельзя оставлять пользователя с невидимой
+            # программой: сразу показываем выбор папок очереди.
+            logging.info("Queue mode started without configured folders; opening settings")
+            root.after(0, open_queue_settings)
     else:
         TranscriberApp(root, args.file, open_queue_settings)
     root.mainloop()
