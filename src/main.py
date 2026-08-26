@@ -11,7 +11,7 @@ from pathlib import Path
 from src.logging_setup import configure_logging
 from src.queue_controller import QueueController
 from src.queue_ui import QueueSettingsWindow
-from src.single_instance import acquire_queue_instance
+from src.single_instance import acquire_queue_instance, consume_queue_settings_request, request_queue_settings
 from src.transcription import prepare_windows_dlls
 from src.tray import TrayController
 from src.ui import TranscriberApp
@@ -32,6 +32,8 @@ def main() -> int:
     args = parse_args()
     if args.queue and not acquire_queue_instance():
         logging.info("Queue launch ignored because it is already running")
+        if args.queue_settings:
+            request_queue_settings()
         return 0
     if args.file and not args.file.is_file():
         logging.warning("File does not exist: %s", args.file)
@@ -55,6 +57,14 @@ def main() -> int:
             # программой: запускатель очереди сразу показывает её состояние.
             logging.info("Opening queue settings window")
             root.after(0, open_queue_settings)
+
+        def check_settings_request() -> None:
+            if consume_queue_settings_request():
+                logging.info("Opening queue settings on request from launcher")
+                open_queue_settings()
+            root.after(300, check_settings_request)
+
+        root.after(300, check_settings_request)
     else:
         TranscriberApp(root, args.file, open_queue_settings)
     root.mainloop()
