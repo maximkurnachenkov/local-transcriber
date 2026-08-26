@@ -43,6 +43,19 @@ class TrayController:
 
     def run(self) -> None:
         self.icon.run_detached()
+        self.icon.visible = True
+
+    def notify_minimized(self) -> None:
+        """Явно сообщает, что крестик окна не остановил очередь."""
+        try:
+            self.icon.visible = True
+            self.icon.notify(
+                "Очередь продолжает работать. Открыть настройки можно через значок рядом с часами.",
+                "Локальный транскрибатор",
+            )
+        except Exception:
+            # Уведомления зависят от настроек Windows и не должны мешать очереди.
+            pass
 
     def _open_log(self, *_args) -> None:
         directory = log_directory()

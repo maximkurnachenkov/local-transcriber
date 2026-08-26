@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import tkinter as tk
 from pathlib import Path
+from typing import Callable
 from tkinter import filedialog, messagebox, ttk
 
 from src.logging_setup import log_directory
@@ -14,8 +15,9 @@ INTERVALS = (1, 5, 10, 15, 30, 60)
 
 
 class QueueSettingsWindow:
-    def __init__(self, root: tk.Tk, controller: QueueController) -> None:
+    def __init__(self, root: tk.Tk, controller: QueueController, on_hide: Callable[[], None] | None = None) -> None:
         self.controller = controller
+        self.on_hide = on_hide or (lambda: None)
         self.window = tk.Toplevel(root)
         self.window.title("Настройки очереди")
         self.window.resizable(True, False)
@@ -74,6 +76,7 @@ class QueueSettingsWindow:
     def hide(self) -> None:
         """Закрытие окна означает сворачивание приложения в трей."""
         self.window.withdraw()
+        self.on_hide()
 
     def exists(self) -> bool:
         try:

@@ -40,13 +40,18 @@ def main() -> int:
     root = tk.Tk()
     queue = QueueController()
     settings_window: QueueSettingsWindow | None = None
+    tray: TrayController | None = None
 
     def open_queue_settings() -> None:
         nonlocal settings_window
         if settings_window and settings_window.exists():
             settings_window.show()
         else:
-            settings_window = QueueSettingsWindow(root, queue)
+            settings_window = QueueSettingsWindow(
+                root,
+                queue,
+                on_hide=(lambda: tray.notify_minimized()) if tray else None,
+            )
             settings_window.show()
 
     if args.queue:
