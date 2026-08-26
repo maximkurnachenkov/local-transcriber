@@ -19,6 +19,7 @@ class QueueSettingsWindow:
         self.window = tk.Toplevel(root)
         self.window.title("Настройки очереди")
         self.window.resizable(True, False)
+        self.window.protocol("WM_DELETE_WINDOW", self.hide)
         data = controller.settings()
         self.base_dir = tk.StringVar(value=str(data["queue_base_dir"]))
         self.paths = {
@@ -63,15 +64,22 @@ class QueueSettingsWindow:
         ttk.Button(buttons, text="Остановить очередь", command=self.stop).grid(row=0, column=1, padx=5)
         ttk.Button(buttons, text="Сохранить и запустить", command=self.save_and_start).grid(row=0, column=2, padx=5)
         self.refresh_status()
-        self.window.after(0, self.bring_to_front)
 
-    def bring_to_front(self) -> None:
-        """При запуске из фоновой иконки окно не должно потеряться за Проводником."""
+    def show(self) -> None:
+        """Показывает настройки только по явному запросу пользователя."""
         self.window.deiconify()
         self.window.lift()
-        self.window.attributes("-topmost", True)
         self.window.focus_force()
-        self.window.after(400, lambda: self.window.attributes("-topmost", False))
+
+    def hide(self) -> None:
+        """Закрытие окна означает сворачивание приложения в трей."""
+        self.window.withdraw()
+
+    def exists(self) -> bool:
+        try:
+            return bool(self.window.winfo_exists())
+        except tk.TclError:
+            return False
 
     def choose_folder(self, key: str) -> None:
         selected = filedialog.askdirectory(parent=self.window, title="Выберите папку")

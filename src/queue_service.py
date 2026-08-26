@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Callable
 
 from src.exporters import output_path
-from src.transcription import transcribe_file
+from src.transcription import TranscriptionCancelled, transcribe_file
 
 SUPPORTED_EXTENSIONS = {".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac", ".mp4"}
 READY_SECONDS = 60
@@ -68,6 +68,7 @@ class TranscriptionQueue:
         self.status = QueueStatus()
         self._observed_sizes: dict[Path, tuple[int, float]] = {}
         self._stop = threading.Event()
+        self._cancel_current = threading.Event()
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -86,6 +87,7 @@ class TranscriptionQueue:
             return
         self.validate()
         self._stop.clear()
+        self._cancel_current.clear()
         self._thread = threading.Thread(target=self._run, name="transcription-queue", daemon=True)
         self._thread.start()
 
@@ -93,9 +95,11 @@ class TranscriptionQueue:
     def is_running(self) -> bool:
         return bool(self._thread and self._thread.is_alive())
 
-    def stop(self) -> None:
+    def stop(self, cancel_current: bool = False) -> None:
         """Останавливает очередь после текущего файла, не обрывая распознавание."""
         self._stop.set()
+        if cancel_current:
+            self._cancel_current.set()
         self._wake.set()
         self._set_status("Остановка после текущего файла…")
 
@@ -170,10 +174,19 @@ class TranscriptionQueue:
         last_error: Exception | None = None
         for attempt in (1, 2):
             try:
-                result = self.transcribe(working_file, lambda: False, self._progress, self.config.test_mode)
+                result = self.transcribe(working_file, self._cancel_current.is_set, self._progress, self.config.test_mode)
                 if not result.is_file() or result.stat().st_size == 0:
                     raise RuntimeError("TXT-файл не был создан или оказался пустым.")
                 self._finish_success(working_file, result, relative)
+                return
+            except TranscriptionCancelled:
+                # При выходе приложения пользовательский исходник не теряется:
+                # возвращаем его во «Входящие» и не считаем это ошибкой.
+                destination = unique_path(self.config.incoming / relative)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                if working_file.exists():
+                    shutil.move(str(working_file), str(destination))
+                self._set_status("Обработка отменена", destination)
                 return
             except Exception as error:
                 last_error = error

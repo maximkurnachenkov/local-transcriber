@@ -61,9 +61,9 @@ class QueueController:
         self.queue = TranscriptionQueue(config, status_callback=self._on_status)
         self.queue.start()
 
-    def stop(self) -> None:
+    def stop(self, cancel_current: bool = False) -> None:
         if self.queue:
-            self.queue.stop()
+            self.queue.stop(cancel_current)
 
     def check_now(self) -> None:
         if self.queue:

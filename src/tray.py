@@ -38,7 +38,7 @@ class TrayController:
             pystray.MenuItem("Остановить очередь", lambda *_args: self.root.after(0, self.queue.stop)),
             pystray.MenuItem("Открыть журнал", self._open_log),
             pystray.MenuItem("Отключить автозапуск", self._disable_autostart),
-            pystray.MenuItem("Выход", self._exit),
+            pystray.MenuItem("Выход", lambda *_args: self.root.after(0, self._exit)),
         )
 
     def run(self) -> None:
@@ -62,6 +62,16 @@ class TrayController:
         self.queue.save(data)
 
     def _exit(self, *_args) -> None:
-        self.queue.stop()
+        # В отличие от обычной остановки, «Выход» отменяет текущую обработку
+        # после безопасного фрагмента, возвращает исходник во «Входящие» и
+        # закрывает всё приложение.
+        self.queue.stop(cancel_current=True)
+        self._wait_for_queue_stop()
+
+    def _wait_for_queue_stop(self) -> None:
+        active = self.queue.queue
+        if active and active.is_running:
+            self.root.after(200, self._wait_for_queue_stop)
+            return
         self.icon.stop()
-        self.root.after(0, self.root.destroy)
+        self.root.destroy()

@@ -39,9 +39,15 @@ def main() -> int:
         logging.warning("File does not exist: %s", args.file)
     root = tk.Tk()
     queue = QueueController()
+    settings_window: QueueSettingsWindow | None = None
 
     def open_queue_settings() -> None:
-        QueueSettingsWindow(root, queue)
+        nonlocal settings_window
+        if settings_window and settings_window.exists():
+            settings_window.show()
+        else:
+            settings_window = QueueSettingsWindow(root, queue)
+            settings_window.show()
 
     if args.queue:
         root.withdraw()

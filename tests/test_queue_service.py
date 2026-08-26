@@ -4,6 +4,7 @@ from pathlib import Path
 
 from src.exporters import output_path
 from src.queue_service import QueueConfig, TranscriptionQueue, unique_path
+from src.transcription import TranscriptionCancelled
 
 
 class QueueTests(unittest.TestCase):
@@ -105,3 +106,23 @@ class QueueTests(unittest.TestCase):
             queue = TranscriptionQueue(QueueConfig(same, same, root / "processed", root / "errors"))
             with self.assertRaisesRegex(ValueError, "четыре разные"):
                 queue.validate()
+
+    def test_cancelled_file_returns_to_incoming_instead_of_errors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            clock = [0.0]
+
+            def cancelled(_source, _cancel, _progress, _test):
+                raise TranscriptionCancelled()
+
+            queue = self.make_queue(root, cancelled, clock)
+            source = queue.config.incoming / "stop-me.mp3"
+            source.parent.mkdir(parents=True)
+            source.write_bytes(b"audio")
+            queue.scan_once()
+            clock[0] = 60.0
+            queue._cancel_current.set()
+            queue.scan_once()
+
+            self.assertTrue(source.exists())
+            self.assertFalse((queue.config.errors / "stop-me.mp3").exists())
