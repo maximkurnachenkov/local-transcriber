@@ -126,3 +126,15 @@ class QueueTests(unittest.TestCase):
 
             self.assertTrue(source.exists())
             self.assertFalse((queue.config.errors / "stop-me.mp3").exists())
+
+    def test_immediate_check_waits_for_current_transcription_to_finish(self):
+        with tempfile.TemporaryDirectory() as directory:
+            queue = self.make_queue(Path(directory), self.successful_transcribe, [0.0])
+
+            self.assertTrue(queue.trigger_now())
+            self.assertTrue(queue._wake.is_set())
+            queue._wake.clear()
+            queue._processing.set()
+
+            self.assertFalse(queue.trigger_now())
+            self.assertFalse(queue._wake.is_set())

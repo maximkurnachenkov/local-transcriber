@@ -41,7 +41,9 @@ class TrayController:
 
     def _menu(self) -> pystray.Menu:
         return pystray.Menu(
-            pystray.MenuItem("Открыть настройки", lambda *_args: self._command("open_settings")),
+            # В Windows действие пункта с default=True вызывается одинарным
+            # щелчком левой кнопки по значку.
+            pystray.MenuItem("Открыть настройки", lambda *_args: self._command("open_settings"), default=True),
             pystray.MenuItem("Проверить сейчас / запустить очередь", lambda *_args: self._command("check_now")),
             pystray.MenuItem("Остановить очередь после текущего файла", lambda *_args: self._command("stop")),
             pystray.MenuItem("Открыть журнал", lambda *_args: self._command("open_log")),

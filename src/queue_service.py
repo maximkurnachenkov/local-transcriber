@@ -70,6 +70,7 @@ class TranscriptionQueue:
         self._stop = threading.Event()
         self._cancel_current = threading.Event()
         self._wake = threading.Event()
+        self._processing = threading.Event()
         self._thread: threading.Thread | None = None
 
     def validate(self) -> None:
@@ -95,6 +96,11 @@ class TranscriptionQueue:
     def is_running(self) -> bool:
         return bool(self._thread and self._thread.is_alive())
 
+    @property
+    def is_processing(self) -> bool:
+        """True, пока текущий файл находится в обработке."""
+        return self._processing.is_set()
+
     def stop(self, cancel_current: bool = False) -> None:
         """Останавливает очередь после текущего файла, не обрывая распознавание."""
         self._stop.set()
@@ -103,8 +109,13 @@ class TranscriptionQueue:
         self._wake.set()
         self._set_status("Остановка после текущего файла…")
 
-    def trigger_now(self) -> None:
+    def trigger_now(self) -> bool:
+        """Будит очередь для проверки, только если файл сейчас не распознаётся."""
+        if self.is_processing:
+            logging.info("Queue immediate check ignored while transcription is running")
+            return False
         self._wake.set()
+        return True
 
     def _set_status(self, text: str, current_file: Path | None = None) -> None:
         self.status = QueueStatus(text, current_file)
@@ -165,34 +176,38 @@ class TranscriptionQueue:
         return current_time - previous[1] >= READY_SECONDS
 
     def _process(self, incoming_file: Path) -> None:
-        relative = incoming_file.relative_to(self.config.incoming)
-        working_file = self.config.working / relative
-        working_file.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(incoming_file), str(working_file))
-        self._observed_sizes.pop(incoming_file, None)
-        self._set_status("Транскрибируется", working_file)
-        last_error: Exception | None = None
-        for attempt in (1, 2):
-            try:
-                result = self.transcribe(working_file, self._cancel_current.is_set, self._progress, self.config.test_mode)
-                if not result.is_file() or result.stat().st_size == 0:
-                    raise RuntimeError("TXT-файл не был создан или оказался пустым.")
-                self._finish_success(working_file, result, relative)
-                return
-            except TranscriptionCancelled:
-                # При выходе приложения пользовательский исходник не теряется:
-                # возвращаем его во «Входящие» и не считаем это ошибкой.
-                destination = unique_path(self.config.incoming / relative)
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                if working_file.exists():
-                    shutil.move(str(working_file), str(destination))
-                self._set_status("Обработка отменена", destination)
-                return
-            except Exception as error:
-                last_error = error
-                logging.exception("Queue attempt %s failed for %s", attempt, working_file)
-        assert last_error is not None
-        self._finish_error(working_file, relative, last_error)
+        self._processing.set()
+        try:
+            relative = incoming_file.relative_to(self.config.incoming)
+            working_file = self.config.working / relative
+            working_file.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(incoming_file), str(working_file))
+            self._observed_sizes.pop(incoming_file, None)
+            self._set_status("Транскрибируется", working_file)
+            last_error: Exception | None = None
+            for attempt in (1, 2):
+                try:
+                    result = self.transcribe(working_file, self._cancel_current.is_set, self._progress, self.config.test_mode)
+                    if not result.is_file() or result.stat().st_size == 0:
+                        raise RuntimeError("TXT-файл не был создан или оказался пустым.")
+                    self._finish_success(working_file, result, relative)
+                    return
+                except TranscriptionCancelled:
+                    # При выходе приложения пользовательский исходник не теряется:
+                    # возвращаем его во «Входящие» и не считаем это ошибкой.
+                    destination = unique_path(self.config.incoming / relative)
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    if working_file.exists():
+                        shutil.move(str(working_file), str(destination))
+                    self._set_status("Обработка отменена", destination)
+                    return
+                except Exception as error:
+                    last_error = error
+                    logging.exception("Queue attempt %s failed for %s", attempt, working_file)
+            assert last_error is not None
+            self._finish_error(working_file, relative, last_error)
+        finally:
+            self._processing.clear()
 
     def _progress(self, text: str, _fraction: float | None) -> None:
         self._set_status(text, self.status.current_file)

@@ -20,3 +20,9 @@ class TrayControllerTests(unittest.TestCase):
         controller._command("open_settings")
 
         self.assertEqual(commands.get_nowait(), "open_settings")
+
+    def test_single_click_default_action_opens_settings(self):
+        controller = TrayController(queue.SimpleQueue())
+        first_item = next(iter(controller.icon.menu))
+
+        self.assertTrue(first_item.default)
