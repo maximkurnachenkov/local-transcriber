@@ -151,3 +151,32 @@ class QueueTests(unittest.TestCase):
 
             self.assertFalse(source.exists())
             self.assertTrue((queue.config.processed / "process-now.mp3").exists())
+
+    def test_next_scan_starts_immediately_after_a_file_is_handled(self):
+        """Интервал ожидания нужен только после пустой проверки."""
+        with tempfile.TemporaryDirectory() as directory:
+            queue = self.make_queue(Path(directory), self.successful_transcribe, [0.0])
+            calls: list[bool] = []
+
+            class WakeAfterEmptyScan:
+                def set(self):
+                    pass
+
+                def clear(self):
+                    pass
+
+                def wait(self, _timeout):
+                    queue._stop.set()
+
+            queue.recover_working_files = lambda: None
+
+            def scan_once(force=False):
+                calls.append(force)
+                return len(calls) == 1
+
+            queue.scan_once = scan_once
+            queue._wake = WakeAfterEmptyScan()
+
+            queue._run()
+
+            self.assertEqual(calls, [False, False])

@@ -134,15 +134,20 @@ class TranscriptionQueue:
         self.recover_working_files()
         while not self._stop.is_set():
             self._set_status("Проверка папки…")
+            handled_file = False
             try:
                 force = self._force_scan.is_set()
                 self._force_scan.clear()
-                self.scan_once(force=force)
+                handled_file = self.scan_once(force=force)
             except Exception:
                 logging.exception("Queue scan failed")
                 self._set_status("Ошибка проверки — подробности в журнале")
             if self._stop.is_set():
                 break
+            if handled_file:
+                # После завершения одного файла сразу ищем следующий. Ожидание
+                # нужно лишь когда очередь пуста или новый файл ещё копируется.
+                continue
             self._set_status(f"Ожидание следующей проверки ({self.config.interval_minutes} мин.)")
             self._wake.wait(self.config.interval_minutes * 60)
             self._wake.clear()
@@ -161,13 +166,15 @@ class TranscriptionQueue:
             shutil.move(str(source), str(destination))
             logging.warning("Recovered unfinished queue file: %s", destination)
 
-    def scan_once(self, force: bool = False) -> None:
+    def scan_once(self, force: bool = False) -> bool:
+        """Обрабатывает один файл и сообщает, был ли он найден."""
         self.validate()
         candidate = next((path for path in self._candidates() if force or self._is_ready(path)), None)
         if candidate is None:
             self._set_status("Очередь пуста")
-            return
+            return False
         self._process(candidate)
+        return True
 
     def _candidates(self) -> list[Path]:
         paths = [
