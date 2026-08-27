@@ -138,3 +138,16 @@ class QueueTests(unittest.TestCase):
 
             self.assertFalse(queue.trigger_now())
             self.assertFalse(queue._wake.is_set())
+
+    def test_forced_scan_processes_an_existing_file_without_waiting_a_minute(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            queue = self.make_queue(root, self.successful_transcribe, [0.0])
+            source = queue.config.incoming / "process-now.mp3"
+            source.parent.mkdir(parents=True)
+            source.write_bytes(b"audio")
+
+            queue.scan_once(force=True)
+
+            self.assertFalse(source.exists())
+            self.assertTrue((queue.config.processed / "process-now.mp3").exists())

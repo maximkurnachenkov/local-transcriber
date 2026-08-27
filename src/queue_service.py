@@ -70,6 +70,7 @@ class TranscriptionQueue:
         self._stop = threading.Event()
         self._cancel_current = threading.Event()
         self._wake = threading.Event()
+        self._force_scan = threading.Event()
         self._processing = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -109,11 +110,18 @@ class TranscriptionQueue:
         self._wake.set()
         self._set_status("Остановка после текущего файла…")
 
-    def trigger_now(self) -> bool:
-        """Будит очередь для проверки, только если файл сейчас не распознаётся."""
+    def trigger_now(self, force: bool = False) -> bool:
+        """Будит очередь для проверки, только если файл сейчас не распознаётся.
+
+        ``force`` применяется только к явному пункту меню: он разрешает
+        обработать уже найденный файл без дополнительного ожидания 60 секунд.
+        Обычная фоновая проверка всё так же ждёт окончания копирования.
+        """
         if self.is_processing:
             logging.info("Queue immediate check ignored while transcription is running")
             return False
+        if force:
+            self._force_scan.set()
         self._wake.set()
         return True
 
@@ -127,7 +135,9 @@ class TranscriptionQueue:
         while not self._stop.is_set():
             self._set_status("Проверка папки…")
             try:
-                self.scan_once()
+                force = self._force_scan.is_set()
+                self._force_scan.clear()
+                self.scan_once(force=force)
             except Exception:
                 logging.exception("Queue scan failed")
                 self._set_status("Ошибка проверки — подробности в журнале")
@@ -151,9 +161,9 @@ class TranscriptionQueue:
             shutil.move(str(source), str(destination))
             logging.warning("Recovered unfinished queue file: %s", destination)
 
-    def scan_once(self) -> None:
+    def scan_once(self, force: bool = False) -> None:
         self.validate()
-        candidate = next((path for path in self._candidates() if self._is_ready(path)), None)
+        candidate = next((path for path in self._candidates() if force or self._is_ready(path)), None)
         if candidate is None:
             self._set_status("Очередь пуста")
             return

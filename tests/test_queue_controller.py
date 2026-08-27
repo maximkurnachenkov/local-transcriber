@@ -8,7 +8,14 @@ class QueueControllerTests(unittest.TestCase):
         controller = QueueController()
         controller.queue = type("StoppedQueue", (), {"is_running": False})()
         started = []
-        controller.start = lambda: started.append(True)  # type: ignore[method-assign]
+        controller.start = lambda: (  # type: ignore[method-assign]
+            started.append(True),
+            setattr(
+                controller,
+                "queue",
+                type("StartedQueue", (), {"trigger_now": lambda _self, force=False: force})(),
+            ),
+        )
 
         self.assertTrue(controller.check_now())
         self.assertEqual(started, [True])
@@ -19,7 +26,7 @@ class QueueControllerTests(unittest.TestCase):
         controller.queue = type(
             "WaitingQueue",
             (),
-            {"is_running": True, "trigger_now": lambda _self: triggered.append(True) or True},
+            {"is_running": True, "trigger_now": lambda _self, force=False: triggered.append(force) or True},
         )()
 
         self.assertTrue(controller.check_now())

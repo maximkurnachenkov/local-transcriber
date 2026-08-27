@@ -70,8 +70,10 @@ class QueueController:
     def check_now(self) -> bool:
         """Немедленно проверяет папки или запускает ранее остановленную очередь."""
         if self.queue and self.queue.is_running:
-            return self.queue.trigger_now()
+            return self.queue.trigger_now(force=True)
         self.start()
+        assert self.queue is not None
+        self.queue.trigger_now(force=True)
         return True
 
     def _on_status(self, status: QueueStatus) -> None:
