@@ -57,6 +57,26 @@ class QueueTests(unittest.TestCase):
             self.assertTrue((queue.config.output / "course" / "day 1" / "transcription_recording_первые_6_минут.txt").exists())
             self.assertTrue((queue.config.processed / "course" / "day 1" / "recording.mp4").exists())
 
+    def test_removes_empty_incoming_subfolders_but_keeps_service_folders(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            clock = [0.0]
+            queue = self.make_queue(root, self.successful_transcribe, clock)
+            source = queue.config.incoming / "course" / "day 1" / "recording.mp4"
+            old_empty = queue.config.incoming / "old" / "empty"
+            source.parent.mkdir(parents=True)
+            old_empty.mkdir(parents=True)
+            source.write_bytes(b"video")
+
+            queue.scan_once()
+            clock[0] = 60.0
+            queue.scan_once()
+
+            self.assertFalse(source.parent.exists())
+            self.assertFalse(old_empty.exists())
+            self.assertTrue(queue.config.incoming.is_dir())
+            self.assertTrue(queue.config.working.is_dir())
+
     def test_second_error_moves_source_and_reason_to_errors(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

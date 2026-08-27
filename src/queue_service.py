@@ -171,10 +171,33 @@ class TranscriptionQueue:
         self.validate()
         candidate = next((path for path in self._candidates() if force or self._is_ready(path)), None)
         if candidate is None:
+            self._cleanup_empty_incoming_directories()
             self._set_status("Очередь пуста")
             return False
-        self._process(candidate)
+        try:
+            self._process(candidate)
+        finally:
+            self._cleanup_empty_incoming_directories()
         return True
+
+    def _cleanup_empty_incoming_directories(self) -> None:
+        """Удаляет пустые подпапки во «Входящих», сохраняя служебную папку."""
+        if not self.config.incoming.is_dir():
+            return
+        directories = sorted(
+            (path for path in self.config.incoming.rglob("*") if path.is_dir()),
+            key=lambda path: len(path.parts),
+            reverse=True,
+        )
+        for directory in directories:
+            if directory == self.config.working or self.config.working in directory.parents:
+                continue
+            try:
+                directory.rmdir()
+                logging.info("Removed empty incoming directory: %s", directory)
+            except OSError:
+                # Папка не пуста либо в неё успели положить файл — оставляем её.
+                continue
 
     def _candidates(self) -> list[Path]:
         paths = [
