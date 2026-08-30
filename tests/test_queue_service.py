@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 
 from src.exporters import output_path
+from src.processing import ProcessingProfile
 from src.queue_service import QueueConfig, TranscriptionQueue, unique_path
 from src.transcription import TranscriptionCancelled
 
@@ -11,12 +12,12 @@ class QueueTests(unittest.TestCase):
     def make_queue(self, root: Path, transcribe, clock: list[float]) -> TranscriptionQueue:
         return TranscriptionQueue(
             QueueConfig(root / "incoming", root / "output", root / "processed", root / "errors", test_mode=True),
-            transcribe=transcribe,
+            process=transcribe,
             now=lambda: clock[0],
         )
 
     @staticmethod
-    def successful_transcribe(source: Path, _cancel, _progress, test_mode: bool) -> Path:
+    def successful_transcribe(source: Path, _profile, _cancel, _progress, test_mode: bool) -> Path:
         result = source.with_name(output_path(source, test_mode).name)
         result.write_text("готовый текст", encoding="utf-8")
         return result
@@ -83,7 +84,7 @@ class QueueTests(unittest.TestCase):
             clock = [0.0]
             attempts = []
 
-            def fails(source, _cancel, _progress, _test):
+            def fails(source, _profile, _cancel, _progress, _test):
                 attempts.append(source)
                 raise RuntimeError("повреждённый файл")
 
@@ -124,7 +125,7 @@ class QueueTests(unittest.TestCase):
             root = Path(directory)
             same = root / "one-folder"
             queue = TranscriptionQueue(QueueConfig(same, same, root / "processed", root / "errors"))
-            with self.assertRaisesRegex(ValueError, "четыре разные"):
+            with self.assertRaisesRegex(ValueError, "пять разных"):
                 queue.validate()
 
     def test_cancelled_file_returns_to_incoming_instead_of_errors(self):
@@ -132,7 +133,7 @@ class QueueTests(unittest.TestCase):
             root = Path(directory)
             clock = [0.0]
 
-            def cancelled(_source, _cancel, _progress, _test):
+            def cancelled(_source, _profile, _cancel, _progress, _test):
                 raise TranscriptionCancelled()
 
             queue = self.make_queue(root, cancelled, clock)
@@ -200,3 +201,69 @@ class QueueTests(unittest.TestCase):
             queue._run()
 
             self.assertEqual(calls, [False, False])
+
+    def test_session_file_keeps_profile_in_its_working_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            profiles = []
+
+            def records_profile(source, profile, _cancel, _progress, test_mode):
+                profiles.append((source, profile))
+                return self.successful_transcribe(source, profile, _cancel, _progress, test_mode)
+
+            queue = self.make_queue(root, records_profile, [0.0])
+            source = queue.config.sessions_root / "client" / "session.wav"
+            source.parent.mkdir(parents=True)
+            source.write_bytes(b"audio")
+
+            queue.scan_once(force=True)
+
+            self.assertEqual(profiles[0][1], ProcessingProfile.SESSION_2SPEAKER)
+            self.assertEqual(profiles[0][0].parent, queue.config.sessions_working / "client")
+            self.assertTrue((queue.config.output / "client" / "transcription_session_первые_6_минут.txt").is_file())
+            self.assertTrue((queue.config.processed / "client" / "session.wav").is_file())
+
+    def test_restart_returns_session_to_sessions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            queue = self.make_queue(Path(directory), self.successful_transcribe, [0.0])
+            unfinished = queue.config.sessions_working / "client" / "waiting.m4a"
+            unfinished.parent.mkdir(parents=True)
+            unfinished.write_bytes(b"audio")
+
+            queue.recover_working_files()
+
+            self.assertTrue((queue.config.sessions_root / "client" / "waiting.m4a").is_file())
+            self.assertFalse((queue.config.incoming / "client" / "waiting.m4a").exists())
+
+    def test_oldest_file_wins_across_both_inputs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            processed_profiles = []
+
+            def records_profile(source, profile, _cancel, _progress, test_mode):
+                processed_profiles.append(profile)
+                return self.successful_transcribe(source, profile, _cancel, _progress, test_mode)
+
+            queue = self.make_queue(root, records_profile, [0.0])
+            standard = queue.config.incoming / "new.wav"
+            session = queue.config.sessions_root / "old.wav"
+            standard.parent.mkdir(parents=True)
+            session.parent.mkdir(parents=True)
+            standard.write_bytes(b"new")
+            session.write_bytes(b"old")
+            import os
+            os.utime(session, (100, 100))
+            os.utime(standard, (200, 200))
+
+            queue.scan_once(force=True)
+
+            self.assertEqual(processed_profiles, [ProcessingProfile.SESSION_2SPEAKER])
+
+    def test_rejects_conflict_with_sessions_folder(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            queue = TranscriptionQueue(
+                QueueConfig(root / "incoming", root / "output", root / "processed", root / "errors", sessions=root / "output")
+            )
+            with self.assertRaisesRegex(ValueError, "пять разных"):
+                queue.validate()

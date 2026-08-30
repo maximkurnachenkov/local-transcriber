@@ -1,7 +1,8 @@
 # Prepares a development computer: Python environment and project packages.
 # Use -ForRelease to also install Inno Setup for building the Windows installer.
 param(
-    [switch]$ForRelease
+    [switch]$ForRelease,
+    [switch]$SkipDiarization
 )
 
 $ErrorActionPreference = "Stop"
@@ -35,6 +36,13 @@ if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
 
 Invoke-PythonCommand -Arguments @('-m', 'pip', 'install', '--upgrade', 'pip')
 Invoke-PythonCommand -Arguments @('-m', 'pip', 'install', '-r', 'requirements.txt')
+
+if (-not $SkipDiarization) {
+    & "$PSScriptRoot\download_diarization.ps1"
+    if ($LASTEXITCODE -ne 0) {
+        throw "The diarization model installation failed."
+    }
+}
 
 if ($ForRelease -and -not (Get-Command iscc -ErrorAction SilentlyContinue)) {
     winget install --id JRSoftware.InnoSetup --exact --source winget --accept-package-agreements --accept-source-agreements

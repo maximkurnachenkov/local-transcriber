@@ -121,7 +121,7 @@ def main() -> int:
                     queue.save(data)
                 elif command == "exit":
                     # Отмена проверяется между безопасными фрагментами; очередь
-                    # вернёт исходник из «_В работе» во «Входящие».
+                    # вернёт исходник из «_В работе» в его входной каталог.
                     queue.stop(cancel_current=True)
                     wait_for_queue_stop()
                     return

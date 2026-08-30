@@ -12,7 +12,8 @@ from pathlib import Path
 from typing import Callable
 
 from src.exporters import output_path
-from src.transcription import TranscriptionCancelled, transcribe_file
+from src.processing import ProcessingProfile, process_file
+from src.transcription import TranscriptionCancelled
 
 SUPPORTED_EXTENSIONS = {".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac", ".mp4"}
 READY_SECONDS = 60
@@ -26,10 +27,34 @@ class QueueConfig:
     errors: Path
     interval_minutes: int = 1
     test_mode: bool = False
+    sessions: Path | None = None
 
     @property
     def working(self) -> Path:
         return self.incoming / "_В работе"
+
+    @property
+    def sessions_root(self) -> Path:
+        return self.sessions or self.incoming.parent / "Сессии"
+
+    @property
+    def sessions_working(self) -> Path:
+        return self.sessions_root / "_В работе"
+
+
+@dataclass(frozen=True)
+class ProcessingJob:
+    source: Path
+    source_root: Path
+    profile: ProcessingProfile
+
+    @property
+    def working_root(self) -> Path:
+        return self.source_root / "_В работе"
+
+    @property
+    def relative(self) -> Path:
+        return self.source.relative_to(self.source_root)
 
 
 @dataclass
@@ -57,12 +82,12 @@ class TranscriptionQueue:
     def __init__(
         self,
         config: QueueConfig,
-        transcribe: Callable[[Path, Callable[[], bool], Callable[[str, float | None], None], bool], Path] = transcribe_file,
+        process: Callable[[Path, ProcessingProfile, Callable[[], bool], Callable[[str, float | None], None], bool], Path] = process_file,
         status_callback: Callable[[QueueStatus], None] | None = None,
         now: Callable[[], float] = time.monotonic,
     ) -> None:
         self.config = config
-        self.transcribe = transcribe
+        self.process = process
         self.status_callback = status_callback or (lambda _status: None)
         self.now = now
         self.status = QueueStatus()
@@ -75,14 +100,26 @@ class TranscriptionQueue:
         self._thread: threading.Thread | None = None
 
     def validate(self) -> None:
-        destinations = (self.config.incoming, self.config.output, self.config.processed, self.config.errors)
-        if len({path.resolve() for path in destinations}) != len(destinations):
-            raise ValueError("Для Входящих, Результатов, Транскрибированных и Ошибок нужны четыре разные папки.")
-        for path in (self.config.incoming, self.config.output, self.config.processed, self.config.errors):
+        destinations = (
+            self.config.incoming,
+            self.config.sessions_root,
+            self.config.output,
+            self.config.processed,
+            self.config.errors,
+        )
+        resolved = [path.resolve() for path in destinations]
+        if any(
+            left == right or left in right.parents or right in left.parents
+            for index, left in enumerate(resolved)
+            for right in resolved[index + 1:]
+        ):
+            raise ValueError("Для Входящих, Сессий, Результатов, Транскрибированных и Ошибок нужны пять разных папок.")
+        for path in destinations:
             if not str(path).strip():
-                raise ValueError("Выберите все четыре папки очереди.")
+                raise ValueError("Выберите все пять папок очереди.")
             path.mkdir(parents=True, exist_ok=True)
         self.config.working.mkdir(parents=True, exist_ok=True)
+        self.config.sessions_working.mkdir(parents=True, exist_ok=True)
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
@@ -155,21 +192,25 @@ class TranscriptionQueue:
 
     def recover_working_files(self) -> None:
         """После перезапуска возвращает незаконченные исходники во входящую папку."""
-        if not self.config.working.exists():
-            return
-        for source in self.config.working.rglob("*"):
-            if not source.is_file() or source.suffix.lower() not in SUPPORTED_EXTENSIONS:
+        for source_root, working_root in (
+            (self.config.incoming, self.config.working),
+            (self.config.sessions_root, self.config.sessions_working),
+        ):
+            if not working_root.exists():
                 continue
-            relative = source.relative_to(self.config.working)
-            destination = unique_path(self.config.incoming / relative)
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(source), str(destination))
-            logging.warning("Recovered unfinished queue file: %s", destination)
+            for source in working_root.rglob("*"):
+                if not source.is_file() or source.suffix.lower() not in SUPPORTED_EXTENSIONS:
+                    continue
+                relative = source.relative_to(working_root)
+                destination = unique_path(source_root / relative)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(source), str(destination))
+                logging.warning("Recovered unfinished queue file: %s", destination)
 
     def scan_once(self, force: bool = False) -> bool:
         """Обрабатывает один файл и сообщает, был ли он найден."""
         self.validate()
-        candidate = next((path for path in self._candidates() if force or self._is_ready(path)), None)
+        candidate = next((job for job in self._candidates() if force or self._is_ready(job.source)), None)
         if candidate is None:
             self._cleanup_empty_incoming_directories()
             self._set_status("Очередь пуста")
@@ -182,29 +223,40 @@ class TranscriptionQueue:
 
     def _cleanup_empty_incoming_directories(self) -> None:
         """Удаляет пустые подпапки во «Входящих», сохраняя служебную папку."""
-        if not self.config.incoming.is_dir():
-            return
-        directories = sorted(
-            (path for path in self.config.incoming.rglob("*") if path.is_dir()),
-            key=lambda path: len(path.parts),
-            reverse=True,
-        )
-        for directory in directories:
-            if directory == self.config.working or self.config.working in directory.parents:
+        for source_root, working_root in (
+            (self.config.incoming, self.config.working),
+            (self.config.sessions_root, self.config.sessions_working),
+        ):
+            if not source_root.is_dir():
                 continue
-            try:
-                directory.rmdir()
-                logging.info("Removed empty incoming directory: %s", directory)
-            except OSError:
-                # Папка не пуста либо в неё успели положить файл — оставляем её.
-                continue
+            directories = sorted(
+                (path for path in source_root.rglob("*") if path.is_dir()),
+                key=lambda path: len(path.parts),
+                reverse=True,
+            )
+            for directory in directories:
+                if directory == working_root or working_root in directory.parents:
+                    continue
+                try:
+                    directory.rmdir()
+                    logging.info("Removed empty incoming directory: %s", directory)
+                except OSError:
+                    continue
 
-    def _candidates(self) -> list[Path]:
-        paths = [
-            path for path in self.config.incoming.rglob("*")
-            if path.is_file() and path.suffix.lower() in SUPPORTED_EXTENSIONS and self.config.working not in path.parents
-        ]
-        return sorted(paths, key=lambda path: path.stat().st_mtime)
+    def _candidates(self) -> list[ProcessingJob]:
+        jobs: list[ProcessingJob] = []
+        for root, working, profile in (
+            (self.config.incoming, self.config.working, ProcessingProfile.STANDARD),
+            (self.config.sessions_root, self.config.sessions_working, ProcessingProfile.SESSION_2SPEAKER),
+        ):
+            jobs.extend(
+                ProcessingJob(path, root, profile)
+                for path in root.rglob("*")
+                if path.is_file()
+                and path.suffix.lower() in SUPPORTED_EXTENSIONS
+                and working not in path.parents
+            )
+        return sorted(jobs, key=lambda job: job.source.stat().st_mtime)
 
     def _is_ready(self, path: Path) -> bool:
         size = path.stat().st_size
@@ -215,11 +267,12 @@ class TranscriptionQueue:
             return False
         return current_time - previous[1] >= READY_SECONDS
 
-    def _process(self, incoming_file: Path) -> None:
+    def _process(self, job: ProcessingJob) -> None:
         self._processing.set()
         try:
-            relative = incoming_file.relative_to(self.config.incoming)
-            working_file = self.config.working / relative
+            incoming_file = job.source
+            relative = job.relative
+            working_file = job.working_root / relative
             working_file.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(str(incoming_file), str(working_file))
             self._observed_sizes.pop(incoming_file, None)
@@ -227,15 +280,21 @@ class TranscriptionQueue:
             last_error: Exception | None = None
             for attempt in (1, 2):
                 try:
-                    result = self.transcribe(working_file, self._cancel_current.is_set, self._progress, self.config.test_mode)
+                    result = self.process(
+                        working_file,
+                        job.profile,
+                        self._cancel_current.is_set,
+                        self._progress,
+                        self.config.test_mode,
+                    )
                     if not result.is_file() or result.stat().st_size == 0:
                         raise RuntimeError("TXT-файл не был создан или оказался пустым.")
                     self._finish_success(working_file, result, relative)
                     return
                 except TranscriptionCancelled:
                     # При выходе приложения пользовательский исходник не теряется:
-                    # возвращаем его во «Входящие» и не считаем это ошибкой.
-                    destination = unique_path(self.config.incoming / relative)
+                    # возвращаем его в исходный входной каталог и не считаем это ошибкой.
+                    destination = unique_path(job.source_root / relative)
                     destination.parent.mkdir(parents=True, exist_ok=True)
                     if working_file.exists():
                         shutil.move(str(working_file), str(destination))

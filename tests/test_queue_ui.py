@@ -1,5 +1,7 @@
 import unittest
+import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 from src.queue_service import QueueStatus
 from src.queue_ui import QueueSettingsWindow
@@ -22,6 +24,17 @@ class FakeWindow:
 
     def after(self, delay, callback):
         self.callbacks.append((delay, callback))
+
+
+class FakeVariable:
+    def __init__(self):
+        self.value = ""
+
+    def set(self, value):
+        self.value = value
+
+    def get(self):
+        return self.value
 
 
 class QueueSettingsWindowTests(unittest.TestCase):
@@ -53,3 +66,26 @@ class QueueSettingsWindowTests(unittest.TestCase):
         settings.update_status()
 
         self.assertEqual(settings.status.values, ["Очередь пуста"])
+
+    def test_base_folder_creates_sessions_with_shared_output_folders(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            window = QueueSettingsWindow.__new__(QueueSettingsWindow)
+            window.window = object()
+            window.base_dir = FakeVariable()
+            window.paths = {
+                key: FakeVariable()
+                for key in (
+                    "queue_input_dir",
+                    "queue_sessions_dir",
+                    "queue_output_dir",
+                    "queue_processed_dir",
+                    "queue_errors_dir",
+                )
+            }
+            with patch("src.queue_ui.filedialog.askdirectory", return_value=str(base)):
+                window.choose_base_folder()
+
+            self.assertEqual(window.paths["queue_sessions_dir"].get(), str(base / "Сессии"))
+            for name in ("Входящие", "Сессии", "Результаты", "Транскрибированные", "Ошибки"):
+                self.assertTrue((base / name).is_dir())

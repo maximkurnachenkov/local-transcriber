@@ -24,7 +24,7 @@ class QueueController:
     def is_configured(self, settings: dict[str, str | bool | int] | None = None) -> bool:
         data = settings or self.settings()
         return all(str(data[key]).strip() for key in (
-            "queue_input_dir", "queue_output_dir", "queue_processed_dir", "queue_errors_dir"
+            "queue_input_dir", "queue_sessions_dir", "queue_output_dir", "queue_processed_dir", "queue_errors_dir"
         ))
 
     def save(self, values: dict[str, str | bool | int]) -> None:
@@ -46,7 +46,7 @@ class QueueController:
     def start(self) -> None:
         data = self.settings()
         if not self.is_configured(data):
-            raise ValueError("Сначала выберите четыре папки очереди.")
+            raise ValueError("Сначала выберите пять папок очереди.")
         if self.queue and self.queue.is_running:
             # Настройки уже сохранены выше; если очередь работает, не запускаем
             # повторную проверку второй раз. Это делает save_and_start ровно
@@ -57,6 +57,7 @@ class QueueController:
             output=Path(str(data["queue_output_dir"])),
             processed=Path(str(data["queue_processed_dir"])),
             errors=Path(str(data["queue_errors_dir"])),
+            sessions=Path(str(data["queue_sessions_dir"])),
             interval_minutes=int(data["queue_interval_minutes"]),
             test_mode=bool(data["queue_test_mode"]),
         )

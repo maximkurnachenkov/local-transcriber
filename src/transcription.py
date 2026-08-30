@@ -39,6 +39,13 @@ class TimedWord:
     end: float
 
 
+@dataclass(frozen=True)
+class TimedTranscription:
+    words: list[TimedWord]
+    duration: float
+    timestamps_available: bool
+
+
 def find_media_tool(name: str) -> str | None:
     """Ищет FFmpeg, в том числе установленный через Windows Package Manager."""
     found = shutil.which(name)
@@ -121,6 +128,19 @@ def transcribe_file(
         raise RuntimeError("Не установлены библиотеки программы. Запустите установку зависимостей.") from error
 
     return transcribe_with_gigaam(audio_path, should_cancel, report_progress, test_first_six_minutes)
+
+
+def transcribe_timed_file(
+    audio_path: Path,
+    should_cancel: Callable[[], bool],
+    report_progress: ProgressCallback,
+    test_first_six_minutes: bool = True,
+) -> TimedTranscription:
+    """Возвращает слова с реальными временными метками для alignment."""
+    if not audio_path.is_file():
+        raise FileNotFoundError(f"Файл не найден: {audio_path}")
+    prepare_windows_dlls()
+    return recognize_with_gigaam(audio_path, should_cancel, report_progress, test_first_six_minutes)
 
 
 def normalized_token(text: str) -> str:
@@ -322,7 +342,20 @@ def reconcile_overlap(
 def transcribe_with_gigaam(
     audio_path: Path, should_cancel: Callable[[], bool], report_progress: ProgressCallback, test_first_six_minutes: bool
 ) -> Path:
-    """Запускает GigaAM v3 RNNT на длинной записи с перекрытием фрагментов."""
+    """Сохраняет обычный транскрипт в прежнем формате."""
+    transcription = recognize_with_gigaam(
+        audio_path, should_cancel, report_progress, test_first_six_minutes
+    )
+    result = output_path(audio_path, is_test=test_first_six_minutes)
+    write_transcript(result, [" ".join(word.text for word in transcription.words)])
+    logging.info("GigaAM transcript written to %s", result)
+    return result
+
+
+def recognize_with_gigaam(
+    audio_path: Path, should_cancel: Callable[[], bool], report_progress: ProgressCallback, test_first_six_minutes: bool
+) -> TimedTranscription:
+    """Запускает GigaAM и возвращает склеенные слова с timestamps."""
     try:
         import gigaam
     except ModuleNotFoundError as error:
@@ -361,6 +394,7 @@ def transcribe_with_gigaam(
     # даёт потерять слова, которые попали на границу двух кусков.
     chunk_seconds, overlap_seconds = 20.0, OVERLAP_SECONDS
     stitched_words: list[TimedWord] = []
+    timestamps_available = True
     with tempfile.TemporaryDirectory(prefix="local-transcriber-gigaam-") as temp:
         start = 0.0
         while start < duration:
@@ -382,6 +416,7 @@ def transcribe_with_gigaam(
                 # Этот путь не должен использоваться у v3 RNNT, но сохраняет
                 # результат, если будущая версия модели не вернёт timestamps.
                 current_words = [TimedWord(word, start, start) for word in str(recognized).split()]
+                timestamps_available = False
 
             if stitched_words and raw_words:
                 stitched_words, diagnostic = reconcile_overlap(stitched_words, current_words, start, min(start + overlap_seconds, duration))
@@ -395,7 +430,4 @@ def transcribe_with_gigaam(
             end = min(start + chunk_seconds, duration)
             report_progress(f"GigaAM: обработано до {int(end)} сек.", None)
             start += chunk_seconds - overlap_seconds
-    result = output_path(audio_path, is_test=test_first_six_minutes)
-    write_transcript(result, [" ".join(word.text for word in stitched_words)])
-    logging.info("GigaAM transcript written to %s", result)
-    return result
+    return TimedTranscription(stitched_words, duration, timestamps_available)

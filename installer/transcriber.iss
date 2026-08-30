@@ -1,6 +1,6 @@
 ; Для сборки откройте этот файл в Inno Setup и нажмите Build > Compile.
 #define AppName "Локальный транскрибатор"
-#define AppVersion "0.1.0"
+#define AppVersion "1.2.0"
 #define AppExeName "LocalTranscriber.exe"
 
 [Setup]

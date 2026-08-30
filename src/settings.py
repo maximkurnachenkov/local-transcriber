@@ -9,6 +9,7 @@ from pathlib import Path
 DEFAULT_SETTINGS = {
     "test_first_six_minutes": True,
     "queue_input_dir": "",
+    "queue_sessions_dir": "",
     "queue_output_dir": "",
     "queue_processed_dir": "",
     "queue_errors_dir": "",
@@ -30,7 +31,17 @@ def load_settings() -> dict[str, str | bool | int]:
         data = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
             return DEFAULT_SETTINGS.copy()
-        return {**DEFAULT_SETTINGS, **{key: value for key, value in data.items() if key in DEFAULT_SETTINGS}}
+        settings = {**DEFAULT_SETTINGS, **{key: value for key, value in data.items() if key in DEFAULT_SETTINGS}}
+        # Старые настройки были сохранены до появления каталога «Сессии».
+        # Восстанавливаем новый путь рядом с остальными папками очереди.
+        if not str(settings["queue_sessions_dir"]).strip():
+            base = str(settings["queue_base_dir"]).strip()
+            incoming = str(settings["queue_input_dir"]).strip()
+            if base:
+                settings["queue_sessions_dir"] = str(Path(base) / "Сессии")
+            elif incoming:
+                settings["queue_sessions_dir"] = str(Path(incoming).parent / "Сессии")
+        return settings
     except (OSError, json.JSONDecodeError):
         return DEFAULT_SETTINGS.copy()
 

@@ -42,6 +42,7 @@ class QueueControllerTests(unittest.TestCase):
         )()
         controller.settings = lambda: {  # type: ignore[method-assign]
             "queue_input_dir": "in",
+            "queue_sessions_dir": "sessions",
             "queue_output_dir": "out",
             "queue_processed_dir": "processed",
             "queue_errors_dir": "errors",
