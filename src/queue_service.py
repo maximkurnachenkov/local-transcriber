@@ -15,7 +15,7 @@ from src.exporters import output_path
 from src.processing import ProcessingProfile, process_file
 from src.transcription import TranscriptionCancelled
 
-SUPPORTED_EXTENSIONS = {".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac", ".mp4"}
+SUPPORTED_EXTENSIONS = {".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac", ".mp4", ".wmv"}
 READY_SECONDS = 60
 
 

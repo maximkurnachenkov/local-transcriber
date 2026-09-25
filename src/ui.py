@@ -69,7 +69,7 @@ class TranscriberApp:
         self.root.after(100, self.consume_events)
 
     def choose_file(self) -> None:
-        path = filedialog.askopenfilename(title="Выберите аудио или видео", filetypes=[("Аудио и видео", "*.mp3 *.wav *.m4a *.ogg *.flac *.mp4 *.aac"), ("Все файлы", "*.*")])
+        path = filedialog.askopenfilename(title="Выберите аудио или видео", filetypes=[("Аудио и видео", "*.mp3 *.wav *.m4a *.ogg *.flac *.mp4 *.aac *.wmv"), ("Все файлы", "*.*")])
         if path:
             self.file_var.set(path)
 
