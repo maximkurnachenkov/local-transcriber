@@ -12,7 +12,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from src.settings import load_settings, save_settings
 from src.exporters import output_path
-from src.transcription import TranscriptionCancelled, transcribe_file
+from src.transcription import TranscriptionCancelled, gigaam_model_path, prepare_gigaam_model, transcribe_file
 
 class TranscriberApp:
     def __init__(self, root: tk.Tk, initial_file: Path | None = None, open_queue_settings=None) -> None:
@@ -67,6 +67,23 @@ class TranscriberApp:
             ttk.Button(buttons, text="Автоматическая очередь…", command=self.open_queue_settings).grid(row=0, column=3, padx=(6, 0))
         root.protocol("WM_DELETE_WINDOW", self.on_close)
         self.root.after(100, self.consume_events)
+        if not gigaam_model_path().is_file():
+            self.is_running = True
+            self.start_button.configure(state="disabled")
+            self.cancel_button.configure(state="normal")
+            self.status_var.set("Подготовка первой загрузки модели…")
+            self.progress.start(10)
+            threading.Thread(target=self._prepare_model, daemon=True).start()
+
+    def _prepare_model(self) -> None:
+        try:
+            prepare_gigaam_model(self.cancel_requested.is_set, self._progress)
+            self.events.put(("model_ready", None))
+        except TranscriptionCancelled:
+            self.events.put(("model_cancelled", None))
+        except Exception as error:
+            logging.exception("Initial model download failed")
+            self.events.put(("model_error", str(error)))
 
     def choose_file(self) -> None:
         path = filedialog.askopenfilename(title="Выберите аудио или видео", filetypes=[("Аудио и видео", "*.mp3 *.wav *.m4a *.ogg *.flac *.mp4 *.aac *.wmv"), ("Все файлы", "*.*")])
@@ -114,6 +131,16 @@ class TranscriberApp:
                 event, value = self.events.get_nowait()
                 if event == "progress":
                     self.status_var.set(str(value))
+                elif event == "model_ready":
+                    self.finish()
+                    self.status_var.set("Модель скачана. Можно начать расшифровку.")
+                elif event == "model_cancelled":
+                    self.finish()
+                    self.status_var.set("Модель скачается при следующей расшифровке.")
+                elif event == "model_error":
+                    self.finish()
+                    self.status_var.set("Нажмите «Транскрибировать», чтобы повторить загрузку.")
+                    messagebox.showerror("Ошибка загрузки модели", str(value))
                 elif event == "finished":
                     self.finish()
                     self.result_file = value if isinstance(value, Path) else None

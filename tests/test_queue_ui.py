@@ -1,9 +1,12 @@
 import unittest
 import tempfile
 from pathlib import Path
-from unittest.mock import patch
+from threading import Event
+from unittest.mock import Mock, patch
 
-from src.queue_service import QueueStatus
+from src.queue_controller import QueueController
+from src.queue_service import QueueConfig, QueueStatus, TranscriptionQueue
+from src.settings import DEFAULT_SETTINGS
 from src.queue_ui import QueueSettingsWindow
 
 
@@ -66,6 +69,68 @@ class QueueSettingsWindowTests(unittest.TestCase):
         settings.update_status()
 
         self.assertEqual(settings.status.values, ["Очередь пуста"])
+
+    def test_save_and_start_processes_waiting_file_immediately(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            paths = {
+                f"queue_{folder}_dir": str(root / folder)
+                for folder in ("input", "sessions", "output", "processed", "errors")
+            }
+            values = {**DEFAULT_SETTINGS, **paths}
+            source = Path(paths["queue_input_dir"]) / "lesson.wav"
+            source.parent.mkdir()
+            source.write_bytes(b"audio")
+            ready = Event()
+
+            def transcribe(audio, *_args):
+                result = audio.with_suffix(".txt")
+                result.write_text("Готово", encoding="utf-8")
+                return result
+
+            def on_status(status):
+                if status.text == "Файл готов":
+                    ready.set()
+
+            controller = QueueController(on_status)
+            controller.settings = Mock(return_value=values)
+            window = self.make_window(QueueStatus())
+            window.controller = controller
+            window.paths = paths
+            window.values = Mock(return_value=values)
+            with (
+                patch("src.queue_controller.save_settings"),
+                patch("src.queue_controller.set_autostart"),
+                patch(
+                    "src.queue_controller.TranscriptionQueue",
+                    side_effect=lambda config, status_callback: TranscriptionQueue(
+                        config, process=transcribe, status_callback=status_callback, now=lambda: 0
+                    ),
+                ),
+                patch("src.queue_ui.messagebox.showerror") as show_error,
+            ):
+                try:
+                    window.save_and_start()
+                    show_error.assert_not_called()
+                    self.assertTrue(ready.wait(2), "Очередь должна обработать файл без ожидания по расписанию")
+                    self.assertTrue((Path(paths["queue_processed_dir"]) / source.name).is_file())
+                finally:
+                    controller.stop()
+                    if controller.queue and controller.queue._thread:
+                        controller.queue._thread.join(timeout=2)
+
+    def test_save_and_start_wakes_running_queue_once_with_forced_check(self):
+        controller = QueueController()
+        controller.queue = Mock(is_running=True)
+        window = self.make_window(QueueStatus())
+        window.controller = controller
+        window.paths = {"queue_input_dir": "in"}
+        window.values = Mock(return_value={"queue_input_dir": "in", "queue_interval_minutes": 5})
+        controller.queue.config = QueueConfig(Path("in"), Path("out"), Path("processed"), Path("errors"))
+        with patch("src.queue_controller.save_settings"), patch("src.queue_controller.set_autostart"):
+            window.save_and_start()
+        controller.queue.trigger_now.assert_called_once_with(force=True)
+        self.assertEqual(controller.queue.config.interval_minutes, 5)
 
     def test_base_folder_creates_sessions_with_shared_output_folders(self):
         with tempfile.TemporaryDirectory() as directory:

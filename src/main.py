@@ -42,7 +42,11 @@ def main() -> int:
     if args.file and not args.file.is_file():
         logging.warning("File does not exist: %s", args.file)
     root = tk.Tk()
-    queue = QueueController()
+    sessions_enabled = (
+        not getattr(sys, "frozen", False)
+        or Path(sys.executable).with_name("sessions.enabled").is_file()
+    )
+    queue = QueueController(sessions_enabled=sessions_enabled)
     settings_window: QueueSettingsWindow | None = None
     tray: TrayController | None = None
     tray_commands: thread_queue.SimpleQueue[str] = thread_queue.SimpleQueue()

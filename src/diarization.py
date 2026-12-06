@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import logging
 import subprocess
+import sys
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
@@ -14,6 +15,13 @@ from src.speaker_alignment import DiarizationSegment
 from src.transcription import ProgressCallback, TranscriptionCancelled, find_media_tool, hidden_process_options
 
 MODEL_FOLDER_NAME = "speaker-diarization-community-1"
+COMMUNITY_MODEL_FILES = (
+    "config.yaml",
+    "embedding/pytorch_model.bin",
+    "segmentation/pytorch_model.bin",
+    "plda/plda.npz",
+    "plda/xvec_transform.npz",
+)
 _pipeline: Any | None = None
 _pipeline_path: Path | None = None
 
@@ -35,11 +43,15 @@ def load_pipeline(model_path: Path | None = None):
     os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
     os.environ["HF_HUB_OFFLINE"] = "1"
     path = (model_path or default_model_path()).resolve()
-    if not path.is_dir() or not (path / "config.yaml").is_file():
+    files = ("config.yaml",) if model_path or os.environ.get("LOCAL_TRANSCRIBER_DIARIZATION_MODEL", "").strip() else COMMUNITY_MODEL_FILES
+    install_hint = (
+        "Откройте «Скачать модель разделения голосов» в меню «Пуск»."
+        if getattr(sys, "frozen", False)
+        else "Запустите scripts\\download_diarization.ps1."
+    )
+    if any(not (path / name).is_file() or (path / name).stat().st_size == 0 for name in files):
         raise RuntimeError(
-            "Не установлена локальная модель разделения говорящих. "
-            "Сначала запустите scripts\\download_diarization.ps1 и примите условия "
-            "pyannote/speaker-diarization-community-1 на Hugging Face."
+            f"Локальная модель разделения говорящих отсутствует или скачана не полностью. {install_hint}"
         )
     if _pipeline is not None and _pipeline_path == path:
         return _pipeline
@@ -63,8 +75,7 @@ def load_pipeline(model_path: Path | None = None):
                 pipeline = Pipeline.from_pretrained(str(path))
     except Exception as error:
         raise RuntimeError(
-            f"Локальная модель Pyannote повреждена или несовместима: {path}. "
-            "Скачайте её заново через scripts\\download_diarization.ps1."
+            f"Локальная модель Pyannote повреждена или несовместима: {path}. {install_hint}"
         ) from error
     _pipeline, _pipeline_path = pipeline, path
     return pipeline

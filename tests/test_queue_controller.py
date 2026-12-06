@@ -4,18 +4,22 @@ from src.queue_controller import QueueController
 
 
 class QueueControllerTests(unittest.TestCase):
+    def test_sessions_are_optional_in_the_standard_edition(self):
+        folders = {
+            "queue_input_dir": "in",
+            "queue_sessions_dir": "",
+            "queue_output_dir": "out",
+            "queue_processed_dir": "processed",
+            "queue_errors_dir": "errors",
+        }
+        self.assertTrue(QueueController(sessions_enabled=False).is_configured(folders))
+        self.assertFalse(QueueController().is_configured(folders))
+
     def test_check_now_restarts_a_queue_that_was_stopped(self):
         controller = QueueController()
         controller.queue = type("StoppedQueue", (), {"is_running": False})()
         started = []
-        controller.start = lambda: (  # type: ignore[method-assign]
-            started.append(True),
-            setattr(
-                controller,
-                "queue",
-                type("StartedQueue", (), {"trigger_now": lambda _self, force=False: force})(),
-            ),
-        )
+        controller.start = lambda *, force=False: started.append(force)  # type: ignore[method-assign]
 
         self.assertTrue(controller.check_now())
         self.assertEqual(started, [True])

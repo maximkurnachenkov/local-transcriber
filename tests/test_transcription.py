@@ -1,8 +1,14 @@
+import hashlib
+import io
 import os
 import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 from types import ModuleType
+from unittest.mock import patch
 
+from src import transcription
 from src.transcription import (
     TimedWord,
     boundary_duplicate_cleanup,
@@ -17,6 +23,51 @@ def timed(words, start=18.0):
 
 
 class TranscriptionTests(unittest.TestCase):
+    def test_download_without_console_retries_and_replaces_corrupt_cache(self) -> None:
+        payload = b"complete checkpoint"
+        expected_hash = hashlib.sha256(payload).hexdigest()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "v3_rnnt.ckpt"
+            path.write_bytes(b"old partial checkpoint")
+            with (
+                patch.object(transcription, "gigaam_model_path", return_value=path),
+                patch.object(transcription, "GIGAAM_MODEL_SHA256", expected_hash),
+                patch("sys.stdout", None),
+                patch("sys.stderr", None),
+                patch.object(transcription, "urlopen") as request,
+            ):
+                cut_response = io.BytesIO(b"interrupted")
+                cut_response.headers = {"Content-Length": str(len(payload))}
+                complete_response = io.BytesIO(payload)
+                complete_response.headers = cut_response.headers
+                request.side_effect = [cut_response, complete_response]
+
+                def ignore_progress(_message, _fraction):
+                    pass
+
+                with self.assertRaisesRegex(RuntimeError, "попробуйте снова"):
+                    transcription.prepare_gigaam_model(lambda: False, ignore_progress)
+                self.assertEqual(path.read_bytes(), b"old partial checkpoint")
+                self.assertEqual(list(path.parent.glob("*.part")), [])
+                self.assertEqual(transcription.prepare_gigaam_model(lambda: False, ignore_progress), path)
+                self.assertEqual(path.read_bytes(), payload)
+                self.assertEqual(transcription.prepare_gigaam_model(lambda: False, ignore_progress), path)
+                self.assertEqual(request.call_count, 2)
+
+    def test_installed_media_tool_does_not_need_path(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            bundled = home / "ffmpeg" / "ffprobe.exe"
+            bundled.parent.mkdir()
+            bundled.touch()
+            with (
+                patch("sys.frozen", True, create=True),
+                patch("sys.executable", str(home / "LocalTranscriber.exe")),
+                patch.object(transcription.shutil, "which", return_value=None) as lookup,
+            ):
+                self.assertEqual(transcription.find_media_tool("ffprobe"), str(bundled))
+                lookup.assert_not_called()
+
     def test_media_commands_are_hidden_on_windows(self) -> None:
         options = hidden_process_options()
         if os.name == "nt":

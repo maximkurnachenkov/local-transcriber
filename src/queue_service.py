@@ -28,6 +28,7 @@ class QueueConfig:
     interval_minutes: int = 1
     test_mode: bool = False
     sessions: Path | None = None
+    sessions_enabled: bool = True
 
     @property
     def working(self) -> Path:
@@ -102,31 +103,39 @@ class TranscriptionQueue:
     def validate(self) -> None:
         destinations = (
             self.config.incoming,
-            self.config.sessions_root,
             self.config.output,
             self.config.processed,
             self.config.errors,
         )
+        if self.config.sessions_enabled:
+            destinations += (self.config.sessions_root,)
         resolved = [path.resolve() for path in destinations]
         if any(
             left == right or left in right.parents or right in left.parents
             for index, left in enumerate(resolved)
             for right in resolved[index + 1:]
         ):
-            raise ValueError("Для Входящих, Сессий, Результатов, Транскрибированных и Ошибок нужны пять разных папок.")
+            count = "пять" if self.config.sessions_enabled else "четыре"
+            raise ValueError(f"Для очереди нужны {count} разных папок.")
         for path in destinations:
             if not str(path).strip():
                 raise ValueError("Выберите все пять папок очереди.")
             path.mkdir(parents=True, exist_ok=True)
         self.config.working.mkdir(parents=True, exist_ok=True)
-        self.config.sessions_working.mkdir(parents=True, exist_ok=True)
+        if self.config.sessions_enabled:
+            self.config.sessions_working.mkdir(parents=True, exist_ok=True)
 
-    def start(self) -> None:
+    def start(self, *, force: bool = False) -> None:
         if self._thread and self._thread.is_alive():
             return
         self.validate()
         self._stop.clear()
         self._cancel_current.clear()
+        self._wake.clear()
+        if force:
+            self._force_scan.set()
+        else:
+            self._force_scan.clear()
         self._thread = threading.Thread(target=self._run, name="transcription-queue", daemon=True)
         self._thread.start()
 
@@ -150,7 +159,7 @@ class TranscriptionQueue:
     def trigger_now(self, force: bool = False) -> bool:
         """Будит очередь для проверки, только если файл сейчас не распознаётся.
 
-        ``force`` применяется только к явному пункту меню: он разрешает
+        ``force`` применяется только к явной команде пользователя: она разрешает
         обработать уже найденный файл без дополнительного ожидания 60 секунд.
         Обычная фоновая проверка всё так же ждёт окончания копирования.
         """
@@ -174,7 +183,8 @@ class TranscriptionQueue:
             handled_file = False
             try:
                 force = self._force_scan.is_set()
-                self._force_scan.clear()
+                if force:
+                    self._force_scan.clear()
                 handled_file = self.scan_once(force=force)
             except Exception:
                 logging.exception("Queue scan failed")
@@ -192,10 +202,7 @@ class TranscriptionQueue:
 
     def recover_working_files(self) -> None:
         """После перезапуска возвращает незаконченные исходники во входящую папку."""
-        for source_root, working_root in (
-            (self.config.incoming, self.config.working),
-            (self.config.sessions_root, self.config.sessions_working),
-        ):
+        for source_root, working_root, _profile in self._inputs():
             if not working_root.exists():
                 continue
             for source in working_root.rglob("*"):
@@ -223,10 +230,7 @@ class TranscriptionQueue:
 
     def _cleanup_empty_incoming_directories(self) -> None:
         """Удаляет пустые подпапки во «Входящих», сохраняя служебную папку."""
-        for source_root, working_root in (
-            (self.config.incoming, self.config.working),
-            (self.config.sessions_root, self.config.sessions_working),
-        ):
+        for source_root, working_root, _profile in self._inputs():
             if not source_root.is_dir():
                 continue
             directories = sorted(
@@ -243,12 +247,15 @@ class TranscriptionQueue:
                 except OSError:
                     continue
 
+    def _inputs(self) -> tuple[tuple[Path, Path, ProcessingProfile], ...]:
+        inputs = ((self.config.incoming, self.config.working, ProcessingProfile.STANDARD),)
+        if self.config.sessions_enabled:
+            inputs += ((self.config.sessions_root, self.config.sessions_working, ProcessingProfile.SESSION_2SPEAKER),)
+        return inputs
+
     def _candidates(self) -> list[ProcessingJob]:
         jobs: list[ProcessingJob] = []
-        for root, working, profile in (
-            (self.config.incoming, self.config.working, ProcessingProfile.STANDARD),
-            (self.config.sessions_root, self.config.sessions_working, ProcessingProfile.SESSION_2SPEAKER),
-        ):
+        for root, working, profile in self._inputs():
             jobs.extend(
                 ProcessingJob(path, root, profile)
                 for path in root.rglob("*")

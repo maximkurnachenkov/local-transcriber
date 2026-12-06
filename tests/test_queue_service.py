@@ -223,6 +223,27 @@ class QueueTests(unittest.TestCase):
             self.assertTrue((queue.config.output / "client" / "transcription_session_первые_6_минут.txt").is_file())
             self.assertTrue((queue.config.processed / "client" / "session.wav").is_file())
 
+    def test_standard_edition_ignores_sessions_and_does_not_create_the_folder(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            queue = TranscriptionQueue(
+                QueueConfig(base / "incoming", base / "output", base / "processed", base / "errors", sessions_enabled=False),
+                process=self.successful_transcribe,
+            )
+            self.assertFalse(queue.scan_once(force=True))
+            self.assertFalse(queue.config.sessions_root.exists())
+
+            queue.config.sessions_working.mkdir(parents=True)
+            session = queue.config.sessions_working / "session.wav"
+            session.write_bytes(b"session")
+            standard = queue.config.incoming / "standard.wav"
+            standard.write_bytes(b"audio")
+
+            queue.recover_working_files()
+            self.assertTrue(queue.scan_once(force=True))
+            self.assertTrue(session.is_file())
+            self.assertTrue((queue.config.processed / "standard.wav").is_file())
+
     def test_restart_returns_session_to_sessions(self):
         with tempfile.TemporaryDirectory() as directory:
             queue = self.make_queue(Path(directory), self.successful_transcribe, [0.0])

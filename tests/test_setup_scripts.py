@@ -13,11 +13,10 @@ class SetupScriptsTests(unittest.TestCase):
         content = Path("scripts/download_diarization.ps1").read_bytes()
         self.assertTrue(all(byte < 128 for byte in content))
 
-    def test_download_script_uses_visible_token_input(self):
+    def test_download_script_hides_token_input_and_does_not_log_in(self):
         text = Path("scripts/download_diarization.ps1").read_text(encoding="ascii")
-        self.assertIn('Read-Host "Hugging Face token"', text)
-        self.assertIn('auth login --token $Token --force', text)
-        self.assertNotIn('auth login\n', text)
+        self.assertIn('Read-Host "Hugging Face token" -AsSecureString', text)
+        self.assertNotIn('auth login', text)
 
     def test_release_build_does_not_prompt_for_hugging_face(self):
         text = Path("scripts/build.ps1").read_text(encoding="utf-8")

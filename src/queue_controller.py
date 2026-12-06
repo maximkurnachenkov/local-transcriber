@@ -13,8 +13,14 @@ from src.settings import load_settings, save_settings
 
 
 class QueueController:
-    def __init__(self, status_callback: Callable[[QueueStatus], None] | None = None) -> None:
+    def __init__(
+        self,
+        status_callback: Callable[[QueueStatus], None] | None = None,
+        *,
+        sessions_enabled: bool = True,
+    ) -> None:
         self._status_callback = status_callback or (lambda _status: None)
+        self.sessions_enabled = sessions_enabled
         self.queue: TranscriptionQueue | None = None
         self.status = QueueStatus()
 
@@ -23,11 +29,12 @@ class QueueController:
 
     def is_configured(self, settings: dict[str, str | bool | int] | None = None) -> bool:
         data = settings or self.settings()
-        return all(str(data[key]).strip() for key in (
-            "queue_input_dir", "queue_sessions_dir", "queue_output_dir", "queue_processed_dir", "queue_errors_dir"
-        ))
+        folders = ("queue_input_dir", "queue_output_dir", "queue_processed_dir", "queue_errors_dir")
+        if self.sessions_enabled:
+            folders += ("queue_sessions_dir",)
+        return all(str(data[key]).strip() for key in folders)
 
-    def save(self, values: dict[str, str | bool | int]) -> None:
+    def save(self, values: dict[str, str | bool | int], *, wake: bool = True) -> None:
         try:
             set_autostart(bool(values.get("queue_autostart", False)))
         except OSError as error:
@@ -41,28 +48,27 @@ class QueueController:
         # остановки/нового запуска, чтобы не изменить назначение текущего файла.
         if self.queue and self.queue.is_running:
             self.queue.config = replace(self.queue.config, interval_minutes=int(values["queue_interval_minutes"]))
-            self.queue.trigger_now()
+            if wake:
+                self.queue.trigger_now()
 
-    def start(self) -> None:
+    def start(self, *, force: bool = False) -> None:
         data = self.settings()
         if not self.is_configured(data):
-            raise ValueError("Сначала выберите пять папок очереди.")
+            raise ValueError("Сначала выберите все папки очереди.")
         if self.queue and self.queue.is_running:
-            # Настройки уже сохранены выше; если очередь работает, не запускаем
-            # повторную проверку второй раз. Это делает save_and_start ровно
-            # одно действие, а не два подряд.
             return
         config = QueueConfig(
             incoming=Path(str(data["queue_input_dir"])),
             output=Path(str(data["queue_output_dir"])),
             processed=Path(str(data["queue_processed_dir"])),
             errors=Path(str(data["queue_errors_dir"])),
-            sessions=Path(str(data["queue_sessions_dir"])),
+            sessions=Path(str(data["queue_sessions_dir"])) if self.sessions_enabled else None,
+            sessions_enabled=self.sessions_enabled,
             interval_minutes=int(data["queue_interval_minutes"]),
             test_mode=bool(data["queue_test_mode"]),
         )
         self.queue = TranscriptionQueue(config, status_callback=self._on_status)
-        self.queue.start()
+        self.queue.start(force=force)
 
     def stop(self, cancel_current: bool = False) -> None:
         if self.queue:
@@ -72,9 +78,7 @@ class QueueController:
         """Немедленно проверяет папки или запускает ранее остановленную очередь."""
         if self.queue and self.queue.is_running:
             return self.queue.trigger_now(force=True)
-        self.start()
-        assert self.queue is not None
-        self.queue.trigger_now(force=True)
+        self.start(force=True)
         return True
 
     def _on_status(self, status: QueueStatus) -> None:

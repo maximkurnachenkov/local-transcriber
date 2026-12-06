@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import json
 import os
 import ctypes
 import shutil
 import subprocess
+import sys
 import tempfile
 import re
+from http.client import HTTPException
+from urllib.request import urlopen
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,6 +25,9 @@ ProgressCallback = Callable[[str, float | None], None]
 TEST_DURATION_SECONDS = 6 * 60
 OVERLAP_SECONDS = 2.0
 TIMESTAMP_TOLERANCE_SECONDS = 0.5
+GIGAAM_MODEL_NAME = "v3_rnnt"
+GIGAAM_MODEL_URL = "https://cdn.chatwm.opensmodel.sberdevices.ru/GigaAM/v3_rnnt.ckpt"
+GIGAAM_MODEL_SHA256 = "6b902433bfdc707c0995f3cb94f033bddc16bd5d0a1cf3bf0ff10d6b5e36ed12"
 FUZZY_SIMILARITY_THRESHOLD = 0.72
 HIGH_CONFIDENCE_THRESHOLD = 0.88
 TOKEN_MATCH_THRESHOLD = 0.78
@@ -47,7 +54,11 @@ class TimedTranscription:
 
 
 def find_media_tool(name: str) -> str | None:
-    """Ищет FFmpeg, в том числе установленный через Windows Package Manager."""
+    """Ищет FFmpeg из установщика, в PATH и в папке Windows Package Manager."""
+    if getattr(sys, "frozen", False):
+        bundled = Path(sys.executable).resolve().parent / "ffmpeg" / f"{name}.exe"
+        if bundled.is_file():
+            return str(bundled)
     found = shutil.which(name)
     if found:
         return found
@@ -59,6 +70,73 @@ def find_media_tool(name: str) -> str | None:
         if matches:
             return str(matches[0])
     return None
+
+
+def gigaam_model_path() -> Path:
+    return Path.home() / ".cache" / "gigaam" / f"{GIGAAM_MODEL_NAME}.ckpt"
+
+
+def _valid_gigaam_model(path: Path) -> bool:
+    try:
+        with path.open("rb") as model:
+            return hashlib.file_digest(model, "sha256").hexdigest() == GIGAAM_MODEL_SHA256
+    except FileNotFoundError:
+        return False
+
+
+def prepare_gigaam_model(should_cancel: Callable[[], bool], report_progress: ProgressCallback) -> Path:
+    """Скачивает модель во временный файл и публикует её после проверки."""
+    path = gigaam_model_path()
+    temporary_path = None
+    try:
+        if should_cancel():
+            raise TranscriptionCancelled()
+        if _valid_gigaam_model(path):
+            return path
+
+        report_progress("Скачивается GigaAM v3 RNNT (446 МБ)…", 0)
+        logging.info("Downloading GigaAM model to %s", path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with urlopen(GIGAAM_MODEL_URL, timeout=30) as response:
+            total = int(response.headers.get("Content-Length", 0))
+            downloaded, last_percent = 0, 0
+            with tempfile.NamedTemporaryFile(dir=path.parent, suffix=".part", delete=False) as temporary:
+                temporary_path = Path(temporary.name)
+                digest = hashlib.sha256()
+                while True:
+                    if should_cancel():
+                        raise TranscriptionCancelled()
+                    chunk = response.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    temporary.write(chunk)
+                    digest.update(chunk)
+                    downloaded += len(chunk)
+                    if total:
+                        percent = min(downloaded * 100 // total, 100)
+                        if percent != last_percent:
+                            report_progress(f"Скачивается GigaAM v3 RNNT… {percent}%", percent / 100)
+                            last_percent = percent
+        if digest.hexdigest() != GIGAAM_MODEL_SHA256:
+            raise ValueError("Полученный файл модели неполный или повреждён.")
+        if should_cancel():
+            raise TranscriptionCancelled()
+        try:
+            temporary_path.replace(path)
+        except PermissionError:
+            # Другой процесс мог уже скачать модель и открыть её в Windows.
+            if not _valid_gigaam_model(path):
+                raise
+        logging.info("GigaAM model is ready: %s", path)
+        return path
+    except (OSError, HTTPException, ValueError) as error:
+        raise RuntimeError(
+            "Не удалось скачать или проверить GigaAM. Проверьте интернет и свободное место "
+            "на диске, затем попробуйте снова."
+        ) from error
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
 
 
 def hidden_process_options() -> dict[str, int]:
@@ -376,9 +454,10 @@ def recognize_with_gigaam(
     # папку в PATH текущего процесса.
     ffmpeg_dir = str(Path(ffmpeg).parent)
     os.environ["PATH"] = ffmpeg_dir + os.pathsep + os.environ.get("PATH", "")
-    report_progress("Загружается GigaAM v3 RNNT…", None)
+    model_path = prepare_gigaam_model(should_cancel, report_progress)
+    report_progress("Запускается GigaAM v3 RNNT…", None)
     logging.info("Loading GigaAM model v3_rnnt")
-    model = gigaam.load_model("v3_rnnt")
+    model = gigaam.load_model(GIGAAM_MODEL_NAME, download_root=str(model_path.parent))
     limit = TEST_DURATION_SECONDS if test_first_six_minutes else None
     duration_command = [ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(audio_path)]
     duration = float(
@@ -428,6 +507,7 @@ def recognize_with_gigaam(
                 else:
                     stitched_words = current_words
             end = min(start + chunk_seconds, duration)
-            report_progress(f"GigaAM: обработано до {int(end)} сек.", None)
+            processed_minutes = f"{end / 60:.2f}".replace(".", ",")
+            report_progress(f"GigaAM: обработано {processed_minutes} мин.", None)
             start += chunk_seconds - overlap_seconds
     return TimedTranscription(stitched_words, duration, timestamps_available)

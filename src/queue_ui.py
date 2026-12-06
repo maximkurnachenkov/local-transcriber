@@ -34,11 +34,12 @@ class QueueSettingsWindow:
         self.base_dir = tk.StringVar(value=str(data["queue_base_dir"]))
         self.paths = {
             "queue_input_dir": tk.StringVar(value=str(data["queue_input_dir"])),
-            "queue_sessions_dir": tk.StringVar(value=str(data["queue_sessions_dir"])),
             "queue_output_dir": tk.StringVar(value=str(data["queue_output_dir"])),
             "queue_processed_dir": tk.StringVar(value=str(data["queue_processed_dir"])),
             "queue_errors_dir": tk.StringVar(value=str(data["queue_errors_dir"])),
         }
+        if controller.sessions_enabled:
+            self.paths["queue_sessions_dir"] = tk.StringVar(value=str(data["queue_sessions_dir"]))
         self.test_mode = tk.BooleanVar(value=bool(data["queue_test_mode"]))
         self.autostart = tk.BooleanVar(value=bool(data["queue_autostart"]))
         self.interval = tk.IntVar(value=int(data["queue_interval_minutes"]))
@@ -59,10 +60,13 @@ class QueueSettingsWindow:
             ("queue_errors_dir", "Ошибки:"),
         )
         for row, (key, label) in enumerate(labels, start=2):
+            if key not in self.paths:
+                continue
             ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w", pady=4)
             ttk.Entry(frame, textvariable=self.paths[key], width=52).grid(row=row, column=1, sticky="ew", padx=8, pady=4)
             ttk.Button(frame, text="Выбрать…", command=lambda item=key: self.choose_folder(item)).grid(row=row, column=2, pady=4)
-        ttk.Label(frame, text="Файлы отсюда обрабатываются с разделением двух говорящих.", foreground="#555555").grid(row=7, column=1, columnspan=2, sticky="w", padx=8, pady=(0, 6))
+        if controller.sessions_enabled:
+            ttk.Label(frame, text="Файлы отсюда обрабатываются с разделением двух говорящих.", foreground="#555555").grid(row=7, column=1, columnspan=2, sticky="w", padx=8, pady=(0, 6))
         ttk.Checkbutton(frame, text="Тестовый режим: только первые 6 минут", variable=self.test_mode).grid(row=8, column=0, columnspan=3, sticky="w", pady=(12, 2))
         ttk.Checkbutton(frame, text="Запускать очередь при входе в Windows", variable=self.autostart).grid(row=9, column=0, columnspan=3, sticky="w", pady=2)
         ttk.Label(frame, text="Проверять папку каждые:").grid(row=10, column=0, sticky="w", pady=(12, 4))
@@ -121,7 +125,8 @@ class QueueSettingsWindow:
             "queue_processed_dir": base / "Транскрибированные",
             "queue_errors_dir": base / "Ошибки",
         }
-        for key, folder in standard.items():
+        for key in self.paths:
+            folder = standard[key]
             folder.mkdir(parents=True, exist_ok=True)
             self.paths[key].set(str(folder))
 
@@ -131,11 +136,11 @@ class QueueSettingsWindow:
     def save_and_start(self) -> None:
         values = self.values()
         if not all(str(values[key]).strip() for key in self.paths):
-            messagebox.showerror("Не выбраны папки", "Выберите Входящие, Сессии 1-на-1, Результаты, Транскрибированные и Ошибки.", parent=self.window)
+            messagebox.showerror("Не выбраны папки", "Выберите все папки, указанные в окне настроек.", parent=self.window)
             return
         try:
-            self.controller.save(values)
-            self.controller.start()
+            self.controller.save(values, wake=False)
+            self.controller.check_now()
             self.update_status()
         except Exception as error:
             messagebox.showerror("Не удалось запустить очередь", str(error), parent=self.window)

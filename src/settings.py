@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 
 DEFAULT_SETTINGS = {
-    "test_first_six_minutes": True,
+    "test_first_six_minutes": False,
     "queue_input_dir": "",
     "queue_sessions_dir": "",
     "queue_output_dir": "",
